@@ -1,8 +1,8 @@
 # Decent auf dem Mac
 
-Im Verzeichnis `apps/kitchen` mit `./sim/run.sh` starten. Benötigt CMake ab 3.24, SDL2 und einen C++17-Compiler (auf dem Mac z. B. Xcode Command Line Tools und `brew install cmake sdl2`). Beim ersten Build lädt CMake LVGL 9.3.0 von GitHub und prüft die SHA-256-Summe. Alle Build-Dateien liegen unter `.pio/kitchen-mac`.
+Im Projektstamm mit `./dev demo` die [Core2-Demo](../README.md) starten. Die folgenden Vergleichsvarianten laufen mit `./dev offline`. Benötigt CMake ab 3.24, SDL2 und einen C++17-Compiler (auf dem Mac z. B. Xcode Command Line Tools und `brew install cmake sdl2`). Beim ersten Build lädt CMake LVGL 9.3.0 von GitHub und prüft die SHA-256-Summe. Alle Build-Dateien liegen unter `.pio/kitchen-mac`.
 
-## Freie Auswahl (Standard)
+## Freie Auswahl im Vergleichsmodus
 
 Nach dem Aufwecken ist die Übersicht schon während des Aufheizens bedienbar. Mit **U** springst du direkt zur betriebsbereiten Übersicht. Beim ersten Start sind Classic, 16 g und 1 zu 2 vorbelegt. Nach jedem beendeten Bezug speichert der Simulator Profil, Dosis und Verhältnis oder festes Ziel in `.pio/kitchen-mac/last-recipe.txt`. Bei einem vorzeitigen Stopp zählt das eingestellte Ziel. Änderungen ohne Bezug überschreiben die gespeicherten Werte nicht.
 
@@ -13,7 +13,7 @@ Nach dem Aufwecken ist die Übersicht schon während des Aufheizens bedienbar. M
 
 ## Live mit Decaid
 
-Für den Offlinebetrieb wie bisher `./sim/run.sh` verwenden. Für die echte Maschine auf dem Mac `./sim/run.sh --live TABLET_IP` starten. Ein abweichender Port kann als `TABLET_IP:PORT` angegeben werden. Der Mac benötigt Zugriff auf das lokale Netzwerk. Der Simulator verwendet die lokale HTTP-API ohne Anmeldung oder Verschlüsselung, daher nur im vertrauten Netz verwenden.
+Für den Offlinebetrieb wie bisher `./dev offline` verwenden. Für die echte Maschine auf dem Mac `./dev live TABLET_IP` starten. Ein abweichender Port kann als `TABLET_IP:PORT` angegeben werden. Der Mac benötigt Zugriff auf das lokale Netzwerk. Der Simulator verwendet die lokale HTTP-API ohne Anmeldung oder Verschlüsselung, daher nur im vertrauten Netz verwenden.
 
 Das Fenster **Decent | Echte Maschine** liest den aktuellen Workflow direkt vom Tablet. Die lokale Beispieldatei bleibt unberührt. Beim Öffnen wird nur gelesen. Es gibt kein automatisches Tarieren und keinen Heartbeat. Die Simulationstasten sind gesperrt. Esc beendet das Fenster, 0 stellt die Originalgröße her.
 
@@ -53,7 +53,7 @@ Beim erkannten Bezug vergleicht der Simulator den aktiven Workflow mit dem ansch
 
 ### Prüfung
 
-Nach dem Build startet `python3 sim/live_test.py .pio/kitchen-mac/kitchen` in `apps/kitchen` einen lokalen Testserver mit künstlichen Messwerten. Alle PUT-Tests sind auf Loopback beschränkt. Der Test schreibt mehrere `fixture-*.bmp` in das aktuelle Verzeichnis. `kitchen --probe TABLET_IP` liest sechs Sekunden ohne Bedienung und speichert `live.bmp` im aktuellen Verzeichnis. Beide Varianten am besten aus einem temporären Verzeichnis mit absoluten Pfaden aufrufen.
+`./dev check` startet einen lokalen Testserver mit künstlichen Messwerten. Alle PUT-Tests sind auf Loopback beschränkt. Der Test schreibt mehrere `fixture-*.bmp` in `.pio/kitchen-mac`. `kitchen --probe TABLET_IP` liest sechs Sekunden ohne Bedienung und speichert `live.bmp` im aktuellen Verzeichnis. Beide Varianten am besten aus einem temporären Verzeichnis mit absoluten Pfaden aufrufen.
 
 ## Morgenablauf zum Vergleich
 
@@ -83,8 +83,6 @@ Nach dem Build startet `python3 sim/live_test.py .pio/kitchen-mac/kitchen` in `a
 
 Die [Decaid-API](https://github.com/decentespresso/decaid/blob/main/doc/Api.md) dokumentiert die Profilliste unter `GET /api/v1/profiles` und das Zielgewicht unter `context.targetYield` im Workflow (`/api/v1/workflow`). Die Streams `/ws/v1/scale/snapshot` und `/ws/v1/machine/snapshot` liefern Live-Daten. Die Herkunft der drei Schnellzugriffe und die Version auf dem Tablet bleiben zu prüfen.
 
-## Grenzen und Tests
+## Tests
 
-Die Offline-Simulation läuft vollständig lokal. Sie kennt weder WLAN-Daten noch eine Tablet-Adresse. Die Firmware bleibt separat. Nur der Ruhezustand wurde bereits als `sleeping / idle` am Gerät beobachtet. Zeiten, Fortschritt, Temperaturbereitschaft und Erfolg der Befehle sind Annahmen für den Bedienversuch. Für den Livebetrieb müssen die tatsächlichen Rückmeldungen von Decaid die Zustandswechsel auslösen. Ein Zeitablauf allein darf keine Bereitschaft melden.
-
-`ui.cpp` enthält die LVGL-Ansichten und den simulierten Ablauf. `main.cpp` stellt SDL-Fenster, Zeittakt, Maus und Szenarien bereit. Der Start führt zuerst einen Test mit simulierten Zeigerereignissen durch. Separat nach dem Build aus `apps/kitchen` ausführen mit `.pio/kitchen-mac/kitchen --test`. Mit `--capture` werden zusätzlich BMP-Dateien im aktuellen Verzeichnis geschrieben.
+`./dev test` prüft die lokalen Abläufe. Die Zeiten der Demo sind simuliert. Im Live-Modus bestimmen die Rückmeldungen von Decaid den Maschinenzustand. Weitere Details stehen in [AGENTS.md](../AGENTS.md).

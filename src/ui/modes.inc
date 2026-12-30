@@ -51,7 +51,7 @@ void sync() {
         bool ok=device.result=="Gesendet" && device.workflow && device.*(fields[i].member)==sent;
         if(!ok) clearQueue();
         else if(desired[i]==sent) desired[i]=-1;
-        feedback=ok ? "Vom Tablet gelesen" : device.result=="Gesendet" ? "Wert nicht bestaetigt" : device.result;
+        feedback=ok ? (device.simulated ? "Demo gespeichert" : "Vom Tablet gelesen") : device.result=="Gesendet" ? "Wert nicht bestaetigt" : device.result;
         feedbackAt=lv_tick_get();
     }
     if(!queued() || device.pending || inflight>=0 || lv_tick_elaps(touched)<250) return;

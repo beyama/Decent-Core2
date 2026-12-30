@@ -6,6 +6,9 @@
 #include <cstring>
 #include "ui.h"
 #include "decaid.h"
+#ifdef CORE2_DEMO
+#include "demo.h"
+#endif
 #include <string>
 
 namespace {
@@ -63,6 +66,39 @@ void capture(const char *file) {
     SDL_FreeSurface(surface);
 }
 
+#ifdef CORE2_DEMO
+int testDemo() {
+    using S=ui::State;
+    init();
+    ui::startLive();
+    if(ui::state()!=S::Sleep) return 1;
+    tap(160,115);
+    advance(3100);
+    if(ui::state()!=S::Ready) return 2;
+    tap(60,120);
+    tap(60,120);
+    if(ui::state()!=S::AutoWeigh) return 3;
+    for(int i=0;i<60;i++) advance(100);
+    if(ui::state()!=S::Ready || decaid::read().dose!=16) return 4;
+    tap(60,200);
+    if(ui::state()!=S::Water) return 5;
+    demo::press(demo::Center);
+    advance(200);
+    if(decaid::read().state!="hotWater") return 6;
+    demo::press(demo::Center);
+    advance(200);
+    demo::press(demo::Right);
+    advance(200);
+    if(ui::state()!=S::Steam) return 7;
+    demo::press(demo::Right);
+    advance(200);
+    demo::press(demo::Center);
+    advance(200);
+    if(ui::state()!=S::Shot) return 8;
+    advance(24000);
+    return ui::state()==S::Done ? 0 : 9;
+}
+#else
 int test(bool save) {
     using S = ui::State;
     init();
@@ -264,9 +300,16 @@ int test(bool save) {
     }
     return 0;
 }
+#endif
 }
 
 int main(int argc, char **argv) {
+#ifdef CORE2_DEMO
+    if(argc==2 && !std::strcmp(argv[1],"--test")) return testDemo();
+    if(argc!=1) return 1;
+    constexpr bool live=true;
+    const char *title="Core2 Demo  |  A Wasser    B Espresso    C Dampf";
+#else
     if (argc == 2 && !std::strcmp(argv[1],"--test-save")) {
         std::remove("test-kitchen-recipe.tmp");
         ui::history("test-kitchen-recipe.tmp");
@@ -402,8 +445,10 @@ int main(int argc, char **argv) {
         capture("live.bmp");
         return s.state.empty() || !s.workflow;
     }
+    const char *title=live ? "Decent  |  Echte Maschine" : "Decent | Simulation   U Auswahl   F Morgen   G Assistent   |   Space Bezug";
+#endif
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return SDL_Log("%s",SDL_GetError()), 1;
-    auto window = SDL_CreateWindow(live ? "Decent  |  Echte Maschine" : "Decent | Simulation   U Auswahl   F Morgen   G Assistent   |   Space Bezug",
+    auto window = SDL_CreateWindow(title,
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W*2,H*2,SDL_WINDOW_RESIZABLE);
     auto renderer = window ? SDL_CreateRenderer(window,-1,0) : nullptr;
     auto texture = renderer ? SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB888,
@@ -430,6 +475,9 @@ int main(int argc, char **argv) {
             if (e.type == SDL_WINDOWEVENT) dirty = true;
             if (e.type == SDL_KEYDOWN && !down) {
                 auto k = e.key.keysym.sym;
+#ifdef CORE2_DEMO
+                if (!e.key.repeat && k>=SDLK_a && k<=SDLK_c) demo::press(demo::Button(k-SDLK_a));
+#endif
                 if (live && k!=SDLK_ESCAPE && k!=SDLK_0) continue;
                 if (!e.key.repeat && k == SDLK_f) ui::selectMorning(true);
                 if (!e.key.repeat && k == SDLK_u) ui::selectMorning(false);

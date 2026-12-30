@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#ifndef ARDUINO
 #include <fstream>
+#endif
 #include <deque>
 
 namespace ui {
@@ -133,10 +135,12 @@ void restoreRecipe() {
 void rememberRecipe() {
     previous = recipe;
     hasHistory = true;
+#ifndef ARDUINO
     if (historyPath.empty()) return;
     std::ofstream out(historyPath);
     out << recipe.profile << ' ' << recipe.dose << ' ' << recipe.ratio << ' ' << recipe.fixed << std::endl;
     if (!out) std::fprintf(stderr,"Rezept konnte nicht gespeichert werden.\n");
+#endif
 }
 
 void overview() {
@@ -552,6 +556,7 @@ void draw() {
 }
 
 void history(const char *path) {
+#ifndef ARDUINO
     historyPath = path;
     std::ifstream in(path);
     Recipe r;
@@ -562,6 +567,7 @@ void history(const char *path) {
         previous = r;
         hasHistory = true;
     }
+#endif
 }
 
 void start() {

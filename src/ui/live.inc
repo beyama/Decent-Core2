@@ -60,7 +60,7 @@ void syncWorkflow() {
         noticeAt=lv_tick_get();
         if (device.result=="Gesendet" && changes.front().matches(device)) {
             changes.pop_front();
-            notice="Vom Tablet gelesen";
+            notice=device.simulated ? "Demo gespeichert" : "Vom Tablet gelesen";
             baseProfile=device.profile;
             baseHash=device.hash;
             baseDose=device.dose;
@@ -132,13 +132,14 @@ void statusBar() {
     constexpr unsigned dim=0x69787c;
     box(12,14,9,9,device.scale ? mint : dim,5);
     textAt("Waage",28,9,device.scale ? white : muted,&lv_font_montserrat_14);
+    if(device.simulated) textAt("Demo",88,10,blue,&lv_font_montserrat_14);
     if(device.wifi>=0) textAt(LV_SYMBOL_WIFI,91,9,device.wifi ? white : dim);
     if(device.battery>=0) {
         char s[32];
         const char *icon=device.battery>80?LV_SYMBOL_BATTERY_FULL:device.battery>55?LV_SYMBOL_BATTERY_3:
             device.battery>30?LV_SYMBOL_BATTERY_2:device.battery>10?LV_SYMBOL_BATTERY_1:LV_SYMBOL_BATTERY_EMPTY;
         snprintf(s,sizeof s,"%s %d%%",icon,device.battery);
-        textAt(s,123,9,device.battery<=15?coral:white,&lv_font_montserrat_14);
+        textAt(s,device.simulated?144:123,9,device.battery<=15?coral:white,&lv_font_montserrat_14);
     }
 }
 

@@ -13,6 +13,7 @@ struct Snapshot {
     int waterTemp=-1, waterVolume=-1, steamTime=-1, steamFlow=-1; // flow in tenths of ml/s
     int wifi=-1, battery=-1;
     unsigned frames = 0, samples = 0, scaleLosses = 0;
+    bool simulated=false;
     bool matched = false, scale = false, workflow = false, pending = false;
 };
 bool connect(const char *host);

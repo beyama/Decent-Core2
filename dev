@@ -1,0 +1,68 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+cmd=${1:-demo}
+if [ "$#" -gt 0 ]; then shift; fi
+if [ -z "${PIO:-}" ] && [ -x "$HOME/.platformio/penv/bin/pio" ]; then
+    PIO="$HOME/.platformio/penv/bin/pio"
+fi
+export PIO=${PIO:-pio}
+usage() {
+    cat <<'HELP'
+./dev [demo]           Core2-Demo auf dem Mac bauen, testen und öffnen
+./dev offline          Frühere Bedienvarianten vergleichen
+./dev live [IP:PORT]   Echte Maschine bedienen (direkte Befehle)
+./dev test             Mac bauen und UI-Tests ausführen
+./dev check            Zusätzlich lokale Decaid-Simulation und Firmware-Build
+./dev build            Nur Core2-Firmware bauen
+./dev flash [PORT] [--full]   Touch-Demo auf den Core2 spielen
+./dev status [PORT]    Touch und Firmware über USB prüfen
+./dev fast             Optionales Werkzeug für Differenz-Uploads installieren
+HELP
+}
+fail() { echo "$*" >&2; exit 2; }
+usb() {
+    if [ -n "${1:-}" ]; then port=$1; else
+        set -- /dev/cu.usbserial-*
+        [ "$#" = 1 ] && [ -c "$1" ] || fail "Kein eindeutiger Core2. USB prüfen oder PORT angeben."
+        port=$1
+    fi
+    [ -c "$port" ] || fail "Kein serieller Port: $port"
+}
+case "$cmd" in
+    help|-h|--help) usage ;;
+    demo|offline|test|check)
+        [ "$#" = 0 ] || fail "Siehe ./dev help"
+        case "$cmd" in
+            demo) exec ./sim/run.sh ;;
+            offline) exec ./sim/run.sh --offline ;;
+            test) exec ./sim/run.sh --test ;;
+            check)
+                ./sim/run.sh --test
+                (cd .pio/kitchen-mac && python3 ../../sim/live_test.py ./kitchen)
+                exec "$PIO" run -e core2 ;;
+        esac ;;
+    live)
+        [ "$#" -le 1 ] || fail "Siehe ./dev help"
+        host=${1:-${DECAID_HOST:-}}
+        if [ -z "$host" ] && [ -s .pio/tablet ]; then host=$(cat .pio/tablet); fi
+        [ -n "$host" ] || fail "Tablet angeben mit ./dev live IP oder DECAID_HOST"
+        exec ./sim/run.sh --live "$host" ;;
+    build) exec "$PIO" run -e core2 ;;
+    fast)
+        python3 -m venv .pio/fast
+        exec .pio/fast/bin/python -m pip install esptool==5.7.0 ;;
+    flash|status)
+        port=
+        if [ "$#" -gt 0 ] && [ "$1" != --full ]; then port=$1; shift; fi
+        usb "$port"
+        if [ "$cmd" = flash ]; then
+            [ "$#" -le 1 ] || fail "Siehe ./dev help"
+            exec ./upload.sh "$port" "$@"
+        fi
+        [ "$#" = 0 ] || fail "Siehe ./dev help"
+        py="$(dirname "$(command -v "$PIO")")/python"
+        [ -x "$py" ] || py=python3
+        exec "$py" tools/status.py "$port" ;;
+    *) usage >&2; exit 2 ;;
+esac
