@@ -1,0 +1,464 @@
+#include <SDL.h>
+#include <cstdlib>
+#include <lvgl.h>
+#include <initializer_list>
+#include <cstdio>
+#include <cstring>
+#include "ui.h"
+#include "decaid.h"
+#include <string>
+
+namespace {
+constexpr int W = 320, H = 240;
+alignas(16) uint32_t pixels[W * H];
+lv_point_t pointer{};
+bool down = false, dirty = true;
+lv_indev_t *touch;
+
+void init() {
+    lv_init();
+    auto display = lv_display_create(W, H);
+    lv_display_set_buffers(display, pixels, nullptr, sizeof pixels, LV_DISPLAY_RENDER_MODE_FULL);
+    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *, uint8_t *) {
+        dirty = true;
+        lv_display_flush_ready(d);
+    });
+    touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, [](lv_indev_t *, lv_indev_data_t *data) {
+        data->point = pointer;
+        data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    });
+    ui::start();
+}
+
+void press(bool pressed) {
+    down = pressed;
+    lv_indev_read(touch);
+    ui::update();
+}
+
+void advance(uint32_t ms) {
+    lv_tick_inc(ms);
+    ui::update();
+    lv_timer_handler();
+}
+
+void tap(int x, int y) {
+    advance(50);
+    pointer = {x,y};
+    press(true);
+    advance(80);
+    press(false);
+    advance(50);
+}
+
+void capture(const char *file) {
+    lv_refr_now(nullptr);
+    auto surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels, W,H,32,W*4, SDL_PIXELFORMAT_RGB888);
+    if (!surface || SDL_SaveBMP(surface,file)) {
+        std::fprintf(stderr, "%s\n", SDL_GetError());
+        std::exit(1);
+    }
+    SDL_FreeSurface(surface);
+}
+
+int test(bool save) {
+    using S = ui::State;
+    init();
+    auto expect = [save](S state, const char *name) {
+        if (state != ui::state()) {
+            std::fprintf(stderr,"Unexpected state at %s\n",name);
+            std::exit(1);
+        }
+        if (save) capture(name);
+    };
+    expect(S::Sleep,"sleep.bmp");
+    tap(160,190);
+    advance(1300);
+    expect(S::Ready,"defaults.bmp");
+    ui::machineButton();
+    expect(S::Ready,"still-heating.bmp");
+    tap(80,70);
+    tap(190,205);
+    expect(S::Weigh,"empty-scale.bmp");
+    ui::scale(165);
+    expect(S::Weigh,"scale-live.bmp");
+    tap(40,200);
+    tap(185,205);
+    expect(S::Weigh,"tare.bmp");
+    ui::scale(165);
+    tap(180,205);
+    if (ui::target()!=330) return 1;
+    advance(6100);
+    expect(S::Ready,"from-scale.bmp");
+    tap(80,70);
+    tap(230,25);
+    tap(190,140);
+    expect(S::Manual,"presets.bmp");
+    tap(150,85);
+    tap(40,85);  // 1
+    tap(40,200); // 7
+    tap(270,145); // comma
+    tap(120,145); // 5
+    expect(S::Digits,"keypad.bmp");
+    ui::scale(180);
+    tap(266,25);
+    expect(S::Manual,"custom.bmp");
+    tap(160,205);
+    if (ui::target()!=350) return 1;
+    tap(80,70);
+    tap(230,25);
+    tap(190,140);
+    tap(35,25);
+    if (ui::target()!=350) return 1;
+    ui::selectMorning(true);
+    ui::scenario(S::Sleep);
+    tap(160,190);
+    advance(1300);
+    expect(S::Weigh,"morning.bmp");
+    tap(230,200);
+    expect(S::Weigh,"empty.bmp");
+    tap(120,200);
+    expect(S::Weigh,"beans.bmp");
+    tap(80,26);
+    tap(130,140);
+    expect(S::Weigh,"bloom.bmp");
+    tap(230,200);
+    tap(150,160);
+    expect(S::Target,"amount.bmp");
+    tap(80,26);
+    tap(130,200);
+    expect(S::Target,"profile-change.bmp");
+    tap(160,210);
+    if (ui::target()!=400) return 1;
+    ui::machineButton();
+    expect(S::Ready,"warming.bmp");
+    advance(6100);
+    tap(80,26);
+    tap(130,140);
+    expect(S::Ready,"prepared.bmp");
+    ui::machineButton();
+    expect(S::Shot,"morning-shot.bmp");
+    advance(15000);
+    tap(120,205);
+    expect(S::Weigh,"another.bmp");
+    ui::scenario(S::Heating);
+    ui::scale(160);
+    advance(100);
+    tap(230,200);
+    tap(150,160);
+    advance(6100);
+    expect(S::Target,"warm-target.bmp");
+    tap(220,70);
+    tap(190,160);
+    tap(150,210);
+    if (ui::target()!=410) return 1;
+    ui::scenario(S::Heating);
+    ui::scale(160);
+    advance(5950);
+    pointer = {230,200};
+    press(true);
+    advance(100);
+    press(false);
+    expect(S::Target,"held-button.bmp");
+    ui::selectMorning(false);
+    ui::scenario(S::Sleep);
+    tap(160,190);
+    expect(S::Waking,"wake.bmp");
+    tap(160,190);
+    advance(1200);
+    advance(3000);
+    expect(S::Ready,"heat.bmp");
+    advance(3100);
+    expect(S::Ready,"ready.bmp");
+    if (ui::target()!=400) return 1;
+    tap(80,70);
+    ui::scale(160);
+    expect(S::Weigh,"weigh.bmp");
+    tap(150,205);
+    tap(240,70);
+    expect(S::Profiles,"profiles.bmp");
+    tap(140,90);
+    tap(150,146);
+    tap(60,145);
+    expect(S::Target,"ratio.bmp");
+    tap(150,201);
+    if (ui::target()!=320) return 1;
+    expect(S::Ready,"recipe.bmp");
+    tap(150,146);
+    tap(150,145);
+    tap(150,201);
+    if (ui::target()!=400) return 1;
+    ui::machineButton();
+    advance(9700);
+    expect(S::Shot,"shot.bmp");
+    advance(5000);
+    expect(S::Done,"done.bmp");
+    tap(130,206);
+    expect(S::Ready,"restored.bmp");
+    if (ui::target()!=400) return 1;
+    tap(224,70);
+    tap(120,200);
+    tap(70,70);
+    ui::scale(160);
+    tap(150,205);
+    tap(150,146);
+    tap(260,145);
+    tap(150,201);
+    if (ui::target()!=2560) return 1;
+    expect(S::Ready,"filter.bmp");
+    tap(150,146);
+    tap(60,145);
+    tap(240,25);
+    expect(S::Target,"fixed.bmp");
+    tap(150,201);
+    tap(80,70);
+    ui::scale(180);
+    advance(50);
+    tap(150,205);
+    if (ui::target()!=320) return 1;
+    ui::machineButton();
+    advance(6000);
+    ui::machineButton();
+    expect(S::Done,"manual.bmp");
+    tap(280,205);
+    expect(S::Confirm,"confirm.bmp");
+    tap(280,205);
+    expect(S::Done,"double-tap.bmp");
+    tap(280,205);
+    tap(230,115);
+    expect(S::Sleeping,"pending.bmp");
+    advance(1300);
+    expect(S::Sleep,"standby.bmp");
+    ui::scenario(S::Ready);
+    if (ui::target()!=320) return 1;
+    expect(S::Ready,"restored-fixed.bmp");
+    ui::toggleGuide();
+    for (bool profileFirst : {true,false}) {
+        ui::scenario(S::Ready);
+        tap(profileFirst ? 230 : 80,70);
+        if (profileFirst) tap(140,90);
+        expect(S::Weigh,"guided-scale.bmp");
+        ui::scale(160);
+        tap(150,205);
+        if (!profileFirst) tap(140,90);
+        expect(S::Target,"guided-target.bmp");
+        tap(150,201);
+        expect(S::Ready,"guided.bmp");
+        tap(80,70);
+        ui::scale(180);
+        advance(50);
+        tap(150,205);
+        expect(S::Target,"changed-dose.bmp");
+        if (ui::target()!=360) return 1;
+    }
+    ui::toggleGuide();
+    for (auto fault : {S::Offline, S::Disconnected}) {
+        ui::scenario(fault);
+        expect(fault, fault == S::Offline ? "tablet.bmp" : "machine.bmp");
+        tap(160,190);
+        expect(S::Checking,"retry.bmp");
+        advance(1300);
+        expect(S::Sleep,"recovered.bmp");
+    }
+    return 0;
+}
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !std::strcmp(argv[1],"--test-save")) {
+        std::remove("test-kitchen-recipe.tmp");
+        ui::history("test-kitchen-recipe.tmp");
+        init();
+        ui::scenario(ui::State::Ready);
+        tap(80,70);
+        tap(230,25);
+        tap(190,140);
+        tap(160,205);
+        ui::machineButton();
+        advance(16000);
+        return ui::state() == ui::State::Done && ui::target() == 360 ? 0 : 1;
+    }
+    if (argc == 2 && !std::strcmp(argv[1],"--test-load")) {
+        ui::history("test-kitchen-recipe.tmp");
+        init();
+        ui::scenario(ui::State::Ready);
+        return ui::target() == 360 ? 0 : 1;
+    }
+    if (argc == 2 && !std::strcmp(argv[1],"--test")) return test(false);
+    if (argc == 2 && !std::strcmp(argv[1],"--capture")) return test(true);
+    if (argc==2 && !std::strcmp(argv[1],"--test-offline")) {
+        init();
+        ui::startLive();
+        advance(4800);
+        if (ui::state()!=ui::State::Checking) return 1;
+        advance(250);
+        return ui::state()==ui::State::Offline ? 0 : 2;
+    }
+    if (argc==3 && !std::strcmp(argv[1],"--test-live")) {
+        if (std::string(argv[2]).find_first_not_of("0123456789")!=std::string::npos) return 1;
+        if (!decaid::connect((std::string("127.0.0.1:")+argv[2]).c_str())) return 1;
+        init();
+        ui::startLive();
+        auto waitFor=[](auto ready){
+            for(int i=0;i<80;i++) {
+                SDL_Delay(50);
+                advance(50);
+                if (ready(decaid::read())) {advance(120);return true;}
+            }
+            return false;
+        };
+        if(!waitFor([](auto d){return d.workflow && d.scale && d.state=="sleeping" && d.profiles.size()==4;})) return 2;
+        if(ui::state()!=ui::State::Sleep) return 14;
+        capture("fixture-sleep.bmp");
+        tap(150,110);
+        if(!waitFor([](auto d){return d.state=="idle" && !d.pending;})) return 3;
+        if(!waitFor([](auto d){return !d.scale;})) return 15;
+        capture("fixture-no-scale.bmp");
+        if(!waitFor([](auto d){return d.scale;})) return 16;
+        capture("fixture-awake.bmp");
+        tap(61,205);
+        capture("fixture-water-preset.bmp");
+        tap(280,95);
+        tap(280,95);
+        tap(40,160);
+        if(!waitFor([](auto d){return d.waterTemp==82 && d.waterVolume==190 && !d.pending;})) return 18;
+        tap(38,28);
+        tap(180,200);
+        tap(40,95);
+        tap(280,160);
+        if(!waitFor([](auto d){return d.steamFlow==24 && d.steamTime==50 && !d.pending;})) return 19;
+        tap(38,28);
+        if(!waitFor([](auto d){return d.state=="hotWater";})) return 20;
+        if(ui::state()!=ui::State::Water) return 21;
+        tap(280,160);
+        if(!waitFor([](auto d){return d.waterVolume==200 && !d.pending;})) return 22;
+        capture("fixture-water.bmp");
+        if(!waitFor([](auto d){return d.state=="steam";})) return 23;
+        if(ui::state()!=ui::State::Steam) return 24;
+        tap(40,95);
+        if(!waitFor([](auto d){return d.steamFlow==23 && !d.pending;})) return 25;
+        capture("fixture-steam.bmp");
+        if(!waitFor([](auto d){return d.state=="flush";})) return 26;
+        if(ui::state()!=ui::State::Flush) return 27;
+        capture("fixture-flush.bmp");
+        if(!waitFor([](auto d){return d.state=="idle";})) return 28;
+        if(ui::state()!=ui::State::Ready) return 29;
+        tap(70,120);
+        advance(400);
+        tap(42,200);
+        if(!waitFor([](auto d){return !d.pending;})) return 4;
+        tap(180,200);
+        tap(150,60);
+        capture("fixture-profiles.bmp");
+        if(decaid::read().ids!=std::vector<std::string>{"turbo","sweet","adaptive","stock"}) return 10;
+        tap(150,80);
+        tap(235,120);
+        tap(100,25);
+        tap(55,145);
+        tap(150,205);
+        if(!waitFor([](auto d){return d.target==37 && d.profile=="TurboTurbo" && !d.pending;})) return 5;
+        tap(70,120);
+        advance(400);
+        tap(230,25);
+        tap(120,140); // 16 g, existing ratio 1:2
+        tap(150,205);
+        if(!waitFor([](auto d){return d.dose==16 && d.target==32 && !d.pending;})) return 9;
+        tap(235,120);
+        tap(260,145); // preview only
+        tap(30,25);
+        capture("fixture-ready.bmp");
+        tap(70,120);
+        tap(70,120);
+        if(ui::state()!=ui::State::AutoWeigh) return 11;
+        for(int i=0;i<23;i++){SDL_Delay(100);advance(100);}
+        capture("fixture-weigh.bmp");
+        if(!waitFor([](auto d){return d.dose==17.4 && d.target==34.8 && !d.pending;})) return 12;
+        capture("fixture-accepted.bmp");
+        tap(280,205);
+        if(!waitFor([](auto d){return d.state=="sleeping";}) || ui::state()!=ui::State::Sleep) return 17;
+        if(!waitFor([](auto d){return d.state=="espresso";})) return 6;
+        for(int i=0;i<50;i++) {SDL_Delay(100);advance(100);}
+        capture("fixture-graph.bmp");
+        if(!waitFor([](auto d){return d.state=="idle";})) return 7;
+        if(!waitFor([](auto d){return d.matched && d.reason=="targetWeight";})) return 13;
+        capture("fixture-logged.bmp");
+        return ui::state()==ui::State::Done ? 0 : 8;
+    }
+    bool live=argc==3 && (!std::strcmp(argv[1],"--live") || !std::strcmp(argv[1],"--probe"));
+    if ((live && !decaid::connect(argv[2])) || (!live && argc!=1)) {
+        std::fprintf(stderr,"Usage: kitchen [--live IPv4[:port]]\n");
+        return 1;
+    }
+    if (live && !std::strcmp(argv[1],"--probe")) {
+        init();
+        ui::startLive();
+        for (int i=0;i<60;i++) { SDL_Delay(100); advance(100); }
+        auto s=decaid::read();
+        std::printf("state=%s/%s profiles=%zu workflow=%s scale=%d pressure=%.2f flow=%.2f group=%.2f\n",
+            s.state.c_str(),s.substate.c_str(),s.profiles.size(),s.profile.c_str(),s.scale,s.pressure,s.flow,s.temperature);
+        std::printf("WebSocket frames: %u\n",s.frames);
+        capture("live.bmp");
+        return s.state.empty() || !s.workflow;
+    }
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) return SDL_Log("%s",SDL_GetError()), 1;
+    auto window = SDL_CreateWindow(live ? "Decent  |  Echte Maschine" : "Decent | Simulation   U Auswahl   F Morgen   G Assistent   |   Space Bezug",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W*2,H*2,SDL_WINDOW_RESIZABLE);
+    auto renderer = window ? SDL_CreateRenderer(window,-1,0) : nullptr;
+    auto texture = renderer ? SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB888,
+        SDL_TEXTUREACCESS_STREAMING,W,H) : nullptr;
+    if (!texture) return SDL_Log("%s",SDL_GetError()), 1;
+    SDL_RenderSetLogicalSize(renderer,W,H);
+    if (!live) if (auto base = SDL_GetBasePath()) {
+        ui::history((std::string(base)+"last-recipe.txt").c_str());
+        SDL_free(base);
+    }
+    init();
+    if(live) ui::startLive();
+    using S = ui::State;
+    constexpr S scenarios[] = {S::Sleep,S::Heating,S::Ready,S::Offline,S::Disconnected};
+    auto last = SDL_GetTicks();
+    bool running = true;
+    while (running) {
+        auto now = SDL_GetTicks();
+        advance(now-last);
+        last = now;
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_WINDOWEVENT) dirty = true;
+            if (e.type == SDL_KEYDOWN && !down) {
+                auto k = e.key.keysym.sym;
+                if (live && k!=SDLK_ESCAPE && k!=SDLK_0) continue;
+                if (!e.key.repeat && k == SDLK_f) ui::selectMorning(true);
+                if (!e.key.repeat && k == SDLK_u) ui::selectMorning(false);
+                if (!e.key.repeat && k == SDLK_g) ui::toggleGuide();
+                if (!e.key.repeat && k == SDLK_SPACE) ui::machineButton();
+                if (k == SDLK_UP) ui::scale(180);
+                if (k == SDLK_DOWN) ui::scale(160);
+                if (k == SDLK_ESCAPE) running = false;
+                if (k >= SDLK_1 && k <= SDLK_5) ui::scenario(scenarios[k-SDLK_1]);
+                if (k == SDLK_0) SDL_SetWindowSize(window,W,H);
+            }
+            if (e.type == SDL_MOUSEMOTION) pointer = {e.motion.x,e.motion.y};
+            if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
+                && e.button.button == SDL_BUTTON_LEFT) {
+                pointer = {e.button.x,e.button.y};
+                press(e.type == SDL_MOUSEBUTTONDOWN);
+            }
+        }
+        if (dirty) {
+            SDL_UpdateTexture(texture,nullptr,pixels,W*4);
+            SDL_RenderClear(renderer);
+            SDL_RenderCopy(renderer,texture,nullptr,nullptr);
+            SDL_RenderPresent(renderer);
+            dirty = false;
+        }
+        SDL_Delay(8);
+    }
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+}

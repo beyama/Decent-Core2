@@ -1,0 +1,406 @@
+// Included in ui.cpp to share the same LVGL components as the simulator.
+using Action = decaid::Action;
+int page = 0;
+bool applying = false, conflict = false;
+std::string baseProfile, baseHash, notice;
+struct Patch {
+    int profile=-1, dose=0, target=0;
+    bool matches(const decaid::Snapshot &s) const {
+        return s.workflow && (profile<0 || (profile<int(s.profiles.size()) && s.profile==s.profiles[profile] && s.hash==s.ids[profile])) &&
+            (!dose || std::abs(s.dose-dose/10.)<0.051) &&
+            (!target || std::abs(s.target-target/10.)<0.051);
+    }
+};
+std::deque<Patch> changes;
+double baseDose = 0, baseTarget = 0;
+uint32_t noticeAt, lastRead, shotStart, sampled;
+lv_obj_t *liveStatus, *liveMass;
+bool idleNow() { return device.state=="idle"; }
+bool preparing() { return idleNow() || device.state=="heating" || device.state=="preheating"; }
+std::string profileName() {
+    return recipe.profile >= 0 && recipe.profile < (int)device.profiles.size() ?
+        device.profiles[recipe.profile] : baseProfile;
+}
+void importWorkflow() {
+    baseProfile=device.profile;
+    baseHash=device.hash;
+    baseDose=device.dose;
+    baseTarget=device.target;
+    recipe={};
+    recipe.dose=std::clamp(int(std::round(baseDose*10)),0,999);
+    recipe.fixed=std::clamp(int(std::round(baseTarget*10)),0,9999);
+    recipe.ratio=0;
+    recipe.confirmed=recipe.fixed>0;
+    conflict=false;
+    redraw=true;
+}
+void fit(lv_obj_t *o, int w) {
+    lv_obj_set_width(o,w);
+    lv_label_set_long_mode(o,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(o,LV_TEXT_ALIGN_CENTER,0);
+}
+void sendLive(Action action) {
+    if (device.pending || !changes.empty()) return;
+    decaid::send(action);
+    noticeAt=lv_tick_get();
+    notice="Anfrage ...";
+    redraw=true;
+}
+void submit(Edit field) {
+    Patch patch;
+    if (field==Edit::Profile) patch.profile=recipe.profile;
+    if (field==Edit::Dose) patch.dose=recipe.dose;
+    if (field==Edit::Target || (field==Edit::Dose && recipe.ratio)) patch.target=recipe.grams10();
+    changes.push_back(patch);
+}
+void syncWorkflow() {
+    if (device.pending) return;
+    if (applying) {
+        applying=false;
+        noticeAt=lv_tick_get();
+        if (device.result=="Gesendet" && changes.front().matches(device)) {
+            changes.pop_front();
+            notice="Vom Tablet gelesen";
+            baseProfile=device.profile;
+            baseHash=device.hash;
+            baseDose=device.dose;
+            baseTarget=device.target;
+            if (changes.empty() && current==S::Ready) {
+                int ratio=recipe.ratio;
+                importWorkflow();
+                recipe.ratio=ratio;
+            }
+        } else {
+            changes.clear();
+            conflict=true;
+            notice=device.result=="Gesendet" ? "Bitte Tablet pruefen" : device.result;
+        }
+        redraw=true;
+    }
+    if (device.workflow && (baseHash!=device.hash || baseProfile!=device.profile || baseDose!=device.dose || baseTarget!=device.target)) {
+        if (!changes.empty() || (current!=S::Ready && !baseProfile.empty())) conflict=true;
+        else if (!conflict) importWorkflow();
+    }
+    if (changes.empty()) return;
+    if (conflict || !preparing() || !device.workflow) {
+        changes.clear();
+        conflict=true;
+        notice="Nicht gesendet";
+        noticeAt=lv_tick_get();
+    } else {
+        const auto &next=changes.front();
+        decaid::send(Action::Apply,next.profile,next.dose,next.target);
+        applying=true;
+        notice="Anfrage ...";
+    }
+    redraw=true;
+}
+Weighing weighing;
+bool waitingTap=false;
+uint32_t tapAt=0;
+unsigned lastSample=0, baselineLosses=0;
+uint32_t connectingSince=0;
+bool connectedOnce=false;
+bool initialWait() {
+    return !connectedOnce && lv_tick_elaps(connectingSince)<5000;
+}
+
+void connectionScreen() {
+    if (initialWait()) {
+        label(screen,"Verbinde ...",&lv_font_montserrat_20,muted,LV_ALIGN_CENTER);
+        return;
+    }
+    const char *reason=device.error.empty() || device.error=="Keine Daten" ?
+        "Keine Maschinendaten" : device.error.c_str();
+    label(screen,reason,&lv_font_montserrat_20,coral,LV_ALIGN_CENTER,0,-15);
+    label(screen,"Verbinde erneut ...",&lv_font_montserrat_16,muted,LV_ALIGN_CENTER,0,20);
+}
+
+void wakeScreen() {
+    auto wake=key(49,47,222,146,"",device.pending ? nullptr : +[](lv_event_t*){
+        sendLive(Action::Wake);
+    },0x1d303a);
+    lv_obj_set_style_radius(wake,32,0);
+    lv_obj_set_style_bg_color(wake,lv_color_hex(0x325264),LV_STATE_PRESSED);
+    label(wake,LV_SYMBOL_POWER,&lv_font_montserrat_40,blue,LV_ALIGN_CENTER,0,-20);
+    label(wake,device.pending ? "Aufwecken ..." : "Aufwecken",
+          &lv_font_montserrat_20,white,LV_ALIGN_CENTER,0,29);
+    liveStatus=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,200);
+}
+
+void statusBar() {
+    constexpr unsigned dim=0x69787c;
+    box(12,14,9,9,device.scale ? mint : dim,5);
+    textAt("Waage",28,9,device.scale ? white : muted,&lv_font_montserrat_14);
+    if(device.wifi>=0) textAt(LV_SYMBOL_WIFI,91,9,device.wifi ? white : dim);
+    if(device.battery>=0) {
+        char s[32];
+        const char *icon=device.battery>80?LV_SYMBOL_BATTERY_FULL:device.battery>55?LV_SYMBOL_BATTERY_3:
+            device.battery>30?LV_SYMBOL_BATTERY_2:device.battery>10?LV_SYMBOL_BATTERY_1:LV_SYMBOL_BATTERY_EMPTY;
+        snprintf(s,sizeof s,"%s %d%%",icon,device.battery);
+        textAt(s,123,9,device.battery<=15?coral:white,&lv_font_montserrat_14);
+    }
+}
+
+#include "modes.inc"
+
+void beansTap(lv_event_t*) {
+    if (!waitingTap || lv_tick_elaps(tapAt)>350) {
+        waitingTap=true;
+        tapAt=lv_tick_get();
+        return;
+    }
+    waitingTap=false;
+    if (!device.scale || device.pending || !changes.empty() || !preparing()) {
+        notice=device.scale ? "Bitte kurz warten" : "Keine Waagendaten";
+        noticeAt=lv_tick_get();
+        return;
+    }
+    weighing=Weighing(lv_tick_get());
+    baselineLosses=device.scaleLosses;
+    sendLive(Action::Tare);
+    change(S::AutoWeigh);
+}
+
+void endWeighing(const char *reason) {
+    notice=reason;
+    noticeAt=lv_tick_get();
+    change(S::Ready);
+}
+
+void weighAutomatically() {
+    statusBar();
+    label(screen,"Bohnen wiegen",&lv_font_montserrat_16,white,LV_ALIGN_TOP_RIGHT,-12,10);
+    liveMass=label(screen,"",&lv_font_montserrat_40,mint,LV_ALIGN_TOP_MID,0,57);
+    liveStatus=label(screen,"",&lv_font_montserrat_16,muted,LV_ALIGN_TOP_MID,0,126);
+    key(10,177,300,53,"Abbrechen",[](lv_event_t*){endWeighing("Wiegen abgebrochen");});
+}
+
+void trackWeight() {
+    if (!preparing() || conflict || !device.workflow || !device.scale || device.scaleLosses!=baselineLosses)
+        return endWeighing("Wiegen unterbrochen");
+    auto elapsed=lv_tick_elaps(weighing.start);
+    if (elapsed>90000) return endWeighing("Zeit abgelaufen");
+    if (weighing.phase==Weighing::Taring) {
+        if (device.pending) return;
+        if (device.result!="Gesendet") return endWeighing("Tara fehlgeschlagen");
+        lastSample=device.samples;
+        weighing.phase=Weighing::Zero;
+    }
+    if (weighing.phase==Weighing::Zero && elapsed>7000)
+        return endWeighing("Nullpunkt fehlt");
+    if (device.samples==lastSample) return;
+    lastSample=device.samples;
+    weighing.sample(lv_tick_get(),device.grams);
+    if (weighing.phase==Weighing::Failed) return endWeighing("Kein stabiler Wert");
+    if (weighing.phase==Weighing::Finished) saveDose(weighing.dose,Source::Scale);
+}
+
+void liveOverview() {
+    statusBar();
+    const char *status=idleNow() ? "Idle" :
+        preparing() ? "Heizt auf" : device.state.c_str();
+    label(screen,status,&lv_font_montserrat_16,idleNow()?mint:amber,LV_ALIGN_TOP_RIGHT,-14,10);
+    bool editable=preparing() && device.workflow && !conflict;
+    auto p=key(10,38,300,45,"",editable ? +[](lv_event_t*){page=0;change(S::Profiles);} : nullptr);
+    fit(label(p,device.workflow ? profileName().c_str() : "Workflow fehlt",&lv_font_montserrat_16,white,LV_ALIGN_CENTER),276);
+    auto card=[](int x,const char *name,int amount,lv_event_cb_t action){
+        auto b=key(x,89,146,63,"",action);
+        label(b,name,&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,5);
+        char s[32];
+        snprintf(s,sizeof s,"%.1f g",amount/10.);
+        label(b,amount ? s : "--",&lv_font_montserrat_20,white,LV_ALIGN_BOTTOM_MID,0,-6);
+    };
+    card(10,"Bohnen",device.workflow ? recipe.dose : 0,editable ? beansTap : nullptr);
+    card(164,"Stopp",device.workflow ? recipe.grams10() : 0,editable ? +[](lv_event_t*){
+        if(device.workflow && recipe.dose) {editTarget(); if(!draft.fixed && !draft.ratio) draft.ratio=20;}
+    } : nullptr);
+    liveStatus=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,155);
+    if (device.pending || applying) return;
+    if (conflict) key(10,179,300,53,"Vom Tablet neu laden",[](lv_event_t*){if(device.workflow){notice.clear();importWorkflow();}},amber,bg);
+    else if (preparing()) {
+        key(10,177,115,55,"Wasser",[](lv_event_t*){modes::open(S::Water);},tile,blue);
+        key(133,177,115,55,"Dampf",[](lv_event_t*){modes::open(S::Steam);},tile,amber);
+        if(idleNow()) key(256,177,54,55,LV_SYMBOL_POWER,[](lv_event_t*){sendLive(Action::Sleep);});
+    }
+}
+void liveProfiles() {
+    key(10,6,46,44,LV_SYMBOL_LEFT,[](lv_event_t*){change(S::Ready);});
+    int count=(int)device.profiles.size();
+    char s[40];
+    snprintf(s,sizeof s,"%d / %d",page/3+1,(count+2)/3);
+    textAt(count ? s : "Lade ...",76,18);
+    key(198,6,52,44,LV_SYMBOL_UP,[](lv_event_t*){page=page ? page-3 : std::max(0,(int(device.profiles.size())-1)/3*3);redraw=true;});
+    key(258,6,52,44,LV_SYMBOL_DOWN,[](lv_event_t*){page=page+3<(int)device.profiles.size()?page+3:0;redraw=true;});
+    static int slots[3];
+    for(int i=0;i<3 && page+i<count;i++) {
+        slots[i]=page+i;
+        auto b=key(10,58+i*59,300,53,"",[](lv_event_t *e){
+            recipe.profile=*static_cast<int*>(lv_obj_get_user_data(lv_event_get_target_obj(e)));
+            submit(Edit::Profile);
+            change(S::Ready);
+        });
+        lv_obj_set_user_data(b,&slots[i]);
+        fit(label(b,device.labels[page+i].c_str(),&lv_font_montserrat_16,white,LV_ALIGN_CENTER),284);
+    }
+}
+void liveWeigh() {
+    doseTabs(false);
+    liveStatus=label(screen,"",&lv_font_montserrat_16,muted,LV_ALIGN_TOP_MID,0,64);
+    liveMass=label(screen,"",&lv_font_montserrat_32,mint,LV_ALIGN_TOP_MID,0,103);
+    key(10,174,88,56,"Tara",[](lv_event_t*){if(device.scale && preparing()) sendLive(Action::Tare);});
+    key(106,174,204,56,"Gewicht nutzen",[](lv_event_t*){
+        if(device.scale && device.grams>0 && device.grams<=99.9)
+            saveDose(int(std::round(device.grams*10)),Source::Scale);
+    },mint,bg);
+}
+constexpr int points=301;
+constexpr unsigned colors[]={0x90e7a9,0x72bafe,0xf6d381,0xff9685};
+struct Frame { double values[4]; };
+Frame frames[points];
+int used=0;
+lv_obj_t *traces[4], *numbers[4], *timer, *axis, *auditLabel, *reasonLabel;
+lv_point_precise_t coordinates[4][points];
+
+void liveGraph() {
+    auditLabel=label(screen,"Bezug",&lv_font_montserrat_16,mint,LV_ALIGN_TOP_LEFT,10,8);
+    reasonLabel=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_LEFT,10,127);
+    timer=label(screen,"",&lv_font_montserrat_16,white,LV_ALIGN_TOP_RIGHT,-10,8);
+    for(int i=0;i<5;i++) box(10,32+23*i,300,1,0x314146);
+    axis=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_RIGHT,-10,127);
+    for(int i=0;i<4;i++) {
+        auto line=traces[i]=lv_line_create(screen);
+        lv_obj_set_pos(line,10,32);
+        lv_obj_set_size(line,300,94);
+        lv_obj_set_style_line_color(line,lv_color_hex(colors[i]),0);
+        lv_obj_set_style_line_width(line,2,0);
+        numbers[i]=label(screen,"",&lv_font_montserrat_16,colors[i],LV_ALIGN_TOP_LEFT,10+i*76,147);
+        const char *units[]={"bar","ml/s","g","°C"};
+        textAt(units[i],10+i*76,169,muted,&lv_font_montserrat_14);
+    }
+    if(current==S::Done) key(10,189,300,45,"Zur Auswahl",[](lv_event_t*){change(S::Ready);});
+    else textAt("Druck   Fluss   Gewicht   Gruppe",10,207,muted,&lv_font_montserrat_14);
+}
+void plot() {
+    if (!used) return;
+    if (current==S::Done) {
+        lv_label_set_text(auditLabel,device.audit.empty()?"Bezug beendet":device.audit.c_str());
+        lv_obj_set_style_text_color(auditLabel,lv_color_hex(device.matched ? mint : amber),0);
+        const char *reason=device.reason=="targetWeight" ? "Zielgewicht" :
+            device.reason=="machineEnded" ? "Maschine beendet" : device.reason.c_str();
+        lv_label_set_text(reasonLabel,reason);
+    }
+    char s[48];
+    snprintf(s,sizeof s,"%.1f s",(sampled-shotStart)/1000.);
+    lv_label_set_text(timer,s);
+    int window=std::max(50,((used+48)/50)*50);
+    snprintf(s,sizeof s,"%d s",window/5);
+    lv_label_set_text(axis,s);
+    double top[]={12.,12.,std::max(40.,baseTarget*1.1),110.};
+    for(int i=0;i<4;i++) {
+        double value=frames[used-1].values[i];
+        snprintf(s,sizeof s,"%.1f",value);
+        lv_label_set_text(numbers[i],std::isfinite(value)?s:"--");
+        int n=0;
+        for(int j=0;j<used;j++) {
+            double v=frames[j].values[i];
+            if (!std::isfinite(v)) { n=0; continue; }
+            coordinates[i][n++]={j*298/window,92-int(90*std::clamp(v/top[i],0.,1.))};
+        }
+        if(n>=2) {
+            lv_obj_remove_flag(traces[i],LV_OBJ_FLAG_HIDDEN);
+            lv_line_set_points(traces[i],coordinates[i],n);
+        } else lv_obj_add_flag(traces[i],LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void liveUpdate() {
+    if(!redraw && lv_tick_elaps(lastRead)<100) return;
+    lastRead=lv_tick_get();
+    auto old=device;
+    device=decaid::read();
+    bool changed=old.state!=device.state || old.workflow!=device.workflow ||
+        old.pending!=device.pending || old.error!=device.error || old.profiles.size()!=device.profiles.size();
+    if (!device.pending && !applying && notice=="Anfrage ...") notice=device.result;
+    if (!device.pending && lv_tick_elaps(noticeAt)>5000) notice.clear();
+    if (current!=S::Ready || !preparing() || conflict || !device.workflow) waitingTap=false;
+    if (waitingTap && lv_tick_elaps(tapAt)>350) {
+        waitingTap=false;
+        change(S::Weigh);
+    }
+    modes::navigate();
+    modes::sync();
+    syncWorkflow();
+    if (current==S::AutoWeigh) {
+        trackWeight();
+        if (!changes.empty()) syncWorkflow();
+    }
+    if(device.state=="espresso") {
+        if(current!=S::Shot) {
+            decaid::auditShot(true);
+            used=0;
+            shotStart=lastRead;
+            change(S::Shot);
+        }
+        if(!used || lv_tick_elaps(sampled)>=200) {
+            sampled=lastRead;
+            if(used==points) { std::move(frames+1,frames+points,frames); --used; }
+            frames[used++]={{device.pressure,device.flow,device.scale?device.grams:NAN,device.temperature}};
+        }
+    } else if (device.state.empty()) {
+        S next=initialWait() ? S::Checking : S::Offline;
+        if (current!=next) change(next);
+    } else if (device.state=="sleeping") {
+        if (current!=S::Sleep) {
+            if (current==S::Shot) decaid::auditShot(false);
+            notice.clear();
+            change(S::Sleep);
+        }
+    } else if (current==S::Sleep || current==S::Checking || current==S::Offline) {
+        notice.clear();
+        change(S::Ready);
+    } else if(current==S::Shot) {decaid::auditShot(false);change(S::Done);}
+    if (!device.state.empty()) connectedOnce=true;
+    if ((current==S::Ready || current==S::Profiles || current==S::Sleep || current==S::Offline) && changed) redraw=true;
+    if ((old.scale!=device.scale || old.wifi!=device.wifi || old.battery!=device.battery) && (current==S::Ready || current==S::AutoWeigh)) redraw=true;
+    if (redraw) {
+        lv_obj_clean(screen);
+        liveStatus=liveMass=nullptr;
+        switch(current) {
+            case S::Water: case S::Steam: case S::Flush: modes::drawPage(); break;
+            case S::Sleep: wakeScreen(); break;
+            case S::Checking: case S::Offline: connectionScreen(); break;
+            case S::AutoWeigh: weighAutomatically(); break;
+            case S::Weigh: liveWeigh(); break;
+            case S::Manual: manualDose(); break;
+            case S::Digits: numberPad(); break;
+            case S::Profiles: liveProfiles(); break;
+            case S::Target: goalEditor(); break;
+            case S::Shot: case S::Done: liveGraph();break;
+            default: liveOverview();
+        }
+        redraw=false;
+    }
+    if (modes::isPage()) modes::refresh();
+    if(current==S::Shot || current==S::Done) plot();
+    if (current==S::AutoWeigh) {
+        char value[32];
+        const bool lifted=weighing.phase==Weighing::Removing && weighing.dose;
+        snprintf(value,sizeof value,"%.1f g",lifted ? weighing.dose/10. : device.grams);
+        lv_label_set_text(liveMass,weighing.phase<=Weighing::Zero ? "--" : value);
+        const char *hint="Bohnen einwiegen";
+        if (weighing.phase<=Weighing::Zero) hint="Warte auf Nullpunkt ...";
+        else if (weighing.phase==Weighing::Stable) hint="Stabil  /  Becher abheben";
+        else if (weighing.phase==Weighing::Removing) hint=lifted ? "Gewicht wird gespeichert ..." : "Kein stabiler Wert";
+        lv_label_set_text(liveStatus,hint);
+    } else if (current==S::Sleep) {
+        lv_label_set_text(liveStatus,device.pending || notice=="Gesendet" ? "" : notice.c_str());
+    } else if (liveStatus || liveMass) {
+        char s[64];
+        snprintf(s,sizeof s,"%.1f g",device.grams);
+        if(liveMass) lv_label_set_text(liveMass,device.scale?s:"--");
+        if(liveStatus) lv_label_set_text(liveStatus,device.pending ? (applying ? "Pruefe mit Decaid ..." : "Warte auf Decaid ...") :
+            !notice.empty()?notice.c_str():conflict ? "Tablet geaendert" :
+            liveMass ? (device.scale?"Waage verbunden":"Keine Waagendaten") : "");
+    }
+}
