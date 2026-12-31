@@ -68,6 +68,8 @@ void parseWorkflow(NSDictionary *frame,Snapshot& data) {
     NSDictionary *context = object(frame[@"context"]);
     data.hash = string(frame[@"profileHash"]).UTF8String;
     data.profile = string(profile[@"title"]).UTF8String;
+    data.hasRecipeWeights = [context[@"targetDoseWeight"] isKindOfClass:NSNumber.class] &&
+                            [context[@"targetYield"] isKindOfClass:NSNumber.class];
     data.dose = number(context[@"targetDoseWeight"]);
     data.target = number(context[@"targetYield"]);
     auto setting=[](id value,int factor=1) {
@@ -215,7 +217,7 @@ void acknowledge(WorkflowChange change,NSDictionary *frame,int remaining) {
         std::lock_guard lock(guard);
         bool ok=change.confirmed(actual,data);
         if(ok || !remaining) {
-            if(actual.workflow) workflow(frame);
+            if(ok || change.complete(actual,data)) workflow(frame);
             verifyPoll=ok;
             data.result=ok ? "Gesendet" : "Tablet pruefen";
             data.pending=false;

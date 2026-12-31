@@ -19,6 +19,7 @@ struct Snapshot {
     bool scaleConnected=false;
     unsigned scaleAge=0;
     bool simulated=false;
+    bool hasRecipeWeights=false; // Explicit zeroes are valid in a workflow response.
     bool matched = false, scale = false, workflow = false, pending = false;
     void scaleStatus(bool connected) {
         if(!connected) {
@@ -73,10 +74,15 @@ inline bool verified(const Snapshot& a,const Snapshot& b) {
 struct WorkflowChange {
     Action action;
     int index,dose,target,value;
-    bool confirmed(const Snapshot& s,const Snapshot& previous) const {
-        if(!s.workflow || s.hash.empty() ||
+    bool complete(const Snapshot& s,const Snapshot& previous) const {
+        if(!s.workflow || s.hash.empty() || !s.hasRecipeWeights ||
+           (previous.rinseTime>=0 && s.rinseTime<0) ||
            (previous.waterTemp>=0 && s.waterTemp<0) || (previous.waterVolume>=0 && s.waterVolume<0) ||
            (previous.steamTime>=0 && s.steamTime<0) || (previous.steamFlow>=0 && s.steamFlow<0)) return false;
+        return true;
+    }
+    bool confirmed(const Snapshot& s,const Snapshot& previous) const {
+        if(!complete(s,previous)) return false;
         if(index<0 && (s.hash!=previous.hash || s.profile!=previous.profile)) return false;
         if(index<0 && ((!dose && previous.dose!=s.dose) || (!target && previous.target!=s.target))) return false;
         switch(action) {

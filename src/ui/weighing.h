@@ -27,10 +27,10 @@ struct Weighing {
     void sample(uint32_t now, double grams) {
         if (phase==Taring || phase==Finished || phase==Failed) return;
         if (!std::isfinite(grams)) { phase=Failed; return; }
-        // During filling silence is not evidence that the cup was lifted.
+        // After the first stable dose, a gap can hide lift-off even during a refill.
         // Never bridge a gap with an old stability window or a saved dose.
         if (last && now-last>1000) {
-            if (dose || phase==Removing) { dose=0; phase=Failed; return; }
+            if (hadStableDose || phase==Removing) { dose=0; phase=Failed; return; }
             resetWindow();
         }
         last=now;

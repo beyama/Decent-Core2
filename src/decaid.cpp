@@ -269,13 +269,16 @@ bool allowed(const Command& c) {
 }
 std::string execute(Command c) {
     JsonDocument doc(&ram),body(&ram);
+    std::string_view record;
     if(c.action==Action::Apply && c.index>=0) {
         std::string id;
         {Lock lock(guard); id=data.ids[c.index];}
         if(control.request("profiles/"+id,doc)!=200 || doc["id"]!=id ||
             !doc["profile"]["steps"].is<JsonArray>()) return "Profil fehlt";
+        record=std::string_view(control.buffer,control.size);
     }
-    auto path=c.patch(body,doc["profile"]);
+    auto path=c.patch(body,record);
+    if(!path) return "Profil fehlt";
     std::string payload;
     if(body.overflowed()) return "Nicht gesendet";
     if(!body.isNull()) serializeJson(body,payload);
@@ -301,7 +304,7 @@ std::string execute(Command c) {
             verifyPoll=true;
             return "Gesendet";
         }
-        if(attempt==2 && actual.workflow) {
+        if(attempt==2 && change.complete(actual,data)) {
             workflow(data,doc.as<Json>());
             workflowAt=millis();
         }

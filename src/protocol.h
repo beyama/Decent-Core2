@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 
 namespace decaid {
 using Json=JsonVariantConst;
@@ -38,6 +39,7 @@ inline void machine(Snapshot& s,Json f) {
 inline void workflow(Snapshot& s,Json f) {
     s.hash=f["profileHash"] | "";
     s.profile=f["profile"]["title"] | "";
+    s.hasRecipeWeights=f["context"]["targetDoseWeight"].is<double>() && f["context"]["targetYield"].is<double>();
     s.dose=f["context"]["targetDoseWeight"].as<double>();
     s.target=f["context"]["targetYield"].as<double>();
     auto setting=[](Json v,int factor=1) {
@@ -68,6 +70,30 @@ inline std::vector<std::string> shortcuts(Json slots) {
     }
     return result;
 }
+// The record has already been parsed and validated. Preserve the exact profile
+// object on the wire: rounding even one pressure can change Decaid's profile ID.
+inline std::string_view profileObject(std::string_view record) {
+    size_t start=record.npos;
+    int depth=0;
+    for(size_t i=0;i<record.size();++i) {
+        char ch=record[i];
+        if(ch=='"') {
+            size_t key=i;
+            while(++i<record.size() && record[i]!='"')
+                if(record[i]=='\\') ++i;
+            if(depth!=1 || record.substr(key,i-key+1)!=R"("profile")") continue;
+            auto colon=record.find_first_not_of(" \t\r\n",i+1);
+            if(colon==record.npos || record[colon]!=':') continue;
+            start=record.find_first_not_of(" \t\r\n",colon+1);
+            if(start==record.npos || record[start]!='{') return {};
+        } else if(ch=='{' || ch=='[') ++depth;
+        else if(ch=='}' || ch==']') {
+            if(--depth==1 && start!=record.npos) return record.substr(start,i-start+1);
+        }
+    }
+    return {};
+}
+
 struct Command {
     Action action;
     int index,dose,target,value;
@@ -89,13 +115,17 @@ struct Command {
         }
         return false;
     }
-    const char* patch(JsonDocument& body,Json profile) const {
+    const char* patch(JsonDocument& body,std::string_view record) const {
         switch(action) {
             case Action::Wake: return "machine/state/idle";
             case Action::Sleep: return "machine/state/sleeping";
             case Action::Tare: return "scale/tare";
             case Action::Apply:
-                if(index>=0) body["profile"]=profile;
+                if(index>=0) {
+                    auto profile=profileObject(record);
+                    if(profile.empty()) return nullptr;
+                    body["profile"]=serialized(profile.data(),profile.size());
+                }
                 if(dose) body["context"]["targetDoseWeight"]=dose/10.;
                 if(target) body["context"]["targetYield"]=target/10.;
                 break;

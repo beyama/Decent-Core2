@@ -96,8 +96,21 @@ int main(int argc,char** argv) {
     assert(std::string(c.patch(body,{}))=="workflow");
     assert(body["context"]["targetDoseWeight"]==18.5 && body["context"]["targetYield"]==37);
     c.index=1;
-    c.patch(body,list[1]["profile"]);
-    assert(body["profile"]["title"]=="Adaptive v2");
+
+    // A rounded pressure changes the profile ID even when the title matches.
+    const std::string source=R"({"metadata":{"profile":{}},"profile" : {"title":"Test } \"","steps":[{"pressure":5.999999999999996},{"pressure":5.999999999999996}]},"id":"test"})";
+    JsonDocument record;
+    assert(!deserializeJson(record,source));
+    body.clear();
+    assert(std::string(c.patch(body,source))=="workflow");
+    std::string payload;
+    serializeJson(body,payload);
+    assert(payload.find(R"([{"pressure":5.999999999999996},{"pressure":5.999999999999996}])")!=std::string::npos);
+    JsonDocument sent;
+    assert(!deserializeJson(sent,payload));
+    assert(sent["profile"]==record["profile"] && sent["context"]["targetYield"]==37);
+    assert(sent.size()==2);
+    assert(!c.patch(body,R"({"metadata":{"profile":{}}})"));
     c.index=3;
     assert(!c.allowed(s));
     c={Action::SteamFlow,-1,0,0,23};
@@ -132,5 +145,29 @@ int main(int argc,char** argv) {
     assert(!profile.confirmed(changed,s));
     changed.hash=s.ids[1];
     assert(profile.confirmed(changed,s));
+
+    doc["profileHash"]=s.ids[1];
+    doc["profile"]["title"]=s.profiles[1];
+    auto accepts=[&](const JsonDocument& response) {
+        Snapshot actual;
+        workflow(actual,response.as<Json>());
+        return profile.confirmed(actual,s);
+    };
+    assert(accepts(doc));
+    JsonDocument partial=doc;
+    partial.remove("context");
+    assert(!accepts(partial));
+    for(auto key:{"targetDoseWeight","targetYield"}) {
+        partial=doc;
+        partial["context"].remove(key);
+        assert(!accepts(partial));
+        partial["context"][key]=0;
+        assert(accepts(partial));
+    }
+    partial=doc;
+    partial.remove("rinseData");
+    assert(!accepts(partial));
+    s.rinseTime=-1;
+    assert(accepts(partial));
     return 0;
 }

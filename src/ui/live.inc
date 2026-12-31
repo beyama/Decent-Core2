@@ -4,7 +4,7 @@ int page = 0;
 bool applying = false, conflict = false;
 std::string baseProfile, baseHash, notice;
 struct Patch {
-    int profile=-1, dose=0, target=0;
+    int profile=-1, dose=0, target=0, ratio=0;
     bool matches(const decaid::Snapshot &s) const {
         return s.workflow && (profile<0 || (profile<int(s.profiles.size()) && s.profile==s.profiles[profile] && s.hash==s.ids[profile])) &&
             (!dose || std::abs(s.dose-dose/10.)<0.051) &&
@@ -55,7 +55,13 @@ void submit(Edit field) {
     Patch patch;
     if (field==Edit::Profile) patch.profile=recipe.profile;
     if (field==Edit::Dose) patch.dose=recipe.dose;
-    if (field==Edit::Target || (field==Edit::Dose && recipe.ratio)) patch.target=recipe.grams10();
+    if (field==Edit::Target) {
+        patch.target=draft.grams10();
+        patch.ratio=draft.ratio;
+    } else if (field==Edit::Dose && recipe.ratio) {
+        patch.target=recipe.grams10();
+        patch.ratio=recipe.ratio;
+    }
     changes.push_back(patch);
 }
 void syncWorkflow() {
@@ -64,6 +70,13 @@ void syncWorkflow() {
         applying=false;
         noticeAt=lv_tick_get();
         if (device.result=="Gesendet" && changes.front().matches(device)) {
+            // The editor may have been reopened while this request was pending.
+            const auto accepted=changes.front();
+            if (accepted.target) {
+                recipe.fixed=accepted.target;
+                recipe.ratio=accepted.ratio;
+                recipe.confirmed=true;
+            }
             changes.pop_front();
             notice=device.simulated ? "Demo gespeichert" : "Vom Tablet gelesen";
             baseProfile=device.profile;
@@ -71,9 +84,8 @@ void syncWorkflow() {
             baseDose=device.dose;
             baseTarget=device.target;
             if (changes.empty() && current==S::Ready) {
-                int ratio=recipe.ratio;
                 importWorkflow();
-                recipe.ratio=ratio;
+                recipe.ratio=accepted.ratio;
             }
         } else {
             changes.clear();

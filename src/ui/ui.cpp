@@ -412,7 +412,12 @@ void goalEditor() {
         key(240,123,70,46,"+10 g",[](lv_event_t*){adjust(100);});
     }
     snprintf(s,sizeof s,"Stopp bei %.1f g  " LV_SYMBOL_OK,draft.grams10()/10.);
-    key(10,177,300,54,s,[](lv_event_t*){draft.confirmed=true; recipe=draft; if (live) submit(Edit::Target); afterSelection();},mint,bg);
+    key(10,177,300,54,s,[](lv_event_t*){
+        draft.confirmed=true;
+        if (live) submit(Edit::Target);
+        else recipe=draft;
+        afterSelection();
+    },mint,bg);
 }
 
 // The heater runs independently of the page and its navigation timer.

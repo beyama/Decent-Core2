@@ -185,6 +185,29 @@ int testDemo() {
     tap(160,115);
     advance(3100);
     if(ui::state()!=S::Ready) return 20;
+    if(decaid::read().dose!=16 || ui::target()!=320) return 70;
+    tap(220,120);
+    tap(132,144); // 1 : 2.5
+    demo::workflowAvailable(false);
+    advance(150);
+    tap(150,200);
+    advance(150);
+    demo::workflowAvailable(true);
+    advance(150);
+    if(ui::state()!=S::Ready || ui::target()!=320 || decaid::read().target!=32) return 71;
+    advance(6000);
+    if(ui::state()!=S::Ready || ui::target()!=320 || decaid::read().target!=32) return 72;
+    tap(150,200); // Reload the confirmed workflow.
+    tap(220,120);
+    tap(132,144);
+    tap(150,200);
+    advance(150);
+    if(ui::target()!=400 || decaid::read().target!=40) return 73;
+    tap(220,120);
+    tap(80,144); // Restore 1 : 2.
+    tap(150,200);
+    advance(150);
+    if(ui::target()!=320 || decaid::read().target!=32) return 74;
     demo::power(80);
     advance(110);
     capture("fixture-stop-ratio.bmp");
@@ -724,6 +747,11 @@ int main(int argc, char **argv) {
         if(!waitFor([](auto d){return d.state=="idle" && ui::state()==ui::State::Ready;})) return 36;
         capture("fixture-awake.bmp");
         if(decaid::read().rinseTime!=5) return 37;
+        decaid::send(decaid::Action::Apply,1);
+        if(!waitFor([](auto d){return !d.pending;})) return 60;
+        auto confirmed=decaid::read();
+        if(confirmed.result!="Gesendet" || confirmed.hash!="sweet" || confirmed.dose!=17 ||
+           confirmed.target!=34 || confirmed.rinseTime!=5) return 61;
         decaid::send(decaid::Action::RinseTime,-1,0,0,6);
         if(!waitFor([](auto d){return d.rinseTime==6 && !d.pending;})) return 38;
         tap(61,205);

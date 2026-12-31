@@ -117,4 +117,16 @@ int main() {
     now+=2000;
     feed(-50,4);
     REQUIRE(w.phase==W::Failed);
+    w=W(now);
+    w.phase=W::Filling;
+    feed(16,10);
+    REQUIRE(w.phase==W::Stable && w.dose==160);
+    feed(19,7);
+    REQUIRE(w.phase==W::Filling && !w.dose);
+    now+=2000;
+    feed(19,1);
+    REQUIRE(w.phase==W::Failed && !w.dose);
+    feed(19,9);
+    feed(0,4);
+    REQUIRE(w.phase==W::Failed && !w.dose);
 }

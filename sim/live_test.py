@@ -20,6 +20,7 @@ workflow = {"profileHash":"house", "profile": {"title": "House", "steps": []},
 events = []
 cycle=None
 patches = [
+    {"profile":{"title":"Gentle and sweet","steps":[]}},
     {"rinseData":{"duration":6}},
     {"hotWaterData":{"targetTemperature":82}},
     {"hotWaterData":{"volume":190}},
@@ -54,7 +55,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
-        global stale
         if self.path.startswith("/ws/"):
             return self.stream()
         if self.path.startswith("/api/v1/shots?"):
@@ -63,8 +63,7 @@ class Handler(BaseHTTPRequestHandler):
                                           "workflow":workflow,"stopReason":"targetWeight"}]})
         if self.path.endswith("/workflow"):
             if stale:
-                old, stale = stale, None
-                return self.respond(old)
+                return self.respond(stale)
             return self.respond(workflow)
         if self.path=="/api/v1/store/streamline-app/favorite-profiles":
             return self.respond({"0":"turbo","1":"stock","2":"sweet","3":"adaptive","4":None})
@@ -84,6 +83,14 @@ class Handler(BaseHTTPRequestHandler):
             patch = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert patch == patches.pop(0), patch
             time.sleep(0.25)  # Rapid taps arrive while the previous write is pending.
+            if patch.get("profile",{}).get("title")=="Gentle and sweet":
+                workflow.update(profileHash="sweet", profile=patch["profile"])
+                workflow["context"].update(targetDoseWeight=17,targetYield=34)
+                # Only the read-back supplies the new recipe.
+                return self.respond({k:v for k,v in workflow.items() if k!="context"})
+            # A complete profile PUT must succeed even if GET still serves
+            # the previous profile until the next write.
+            stale = None
             if "profile" in patch:
                 stale = json.loads(json.dumps(workflow))
                 workflow["profileHash"]="turbo"
@@ -190,5 +197,5 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
     state = "sleeping"
     subprocess.run([sys.argv[1],"--test-live",str(server.server_port)],check=True,timeout=44)
     assert not patches
-    assert events == (["/api/v1/machine/state/idle"] + ["/api/v1/workflow"] * 7 + ["/api/v1/scale/tare"] +
+    assert events == (["/api/v1/machine/state/idle"] + ["/api/v1/workflow"] * 8 + ["/api/v1/scale/tare"] +
                       ["/api/v1/workflow"] * 4 + ["/api/v1/scale/tare","/api/v1/workflow","/api/v1/machine/state/sleeping"]), events
