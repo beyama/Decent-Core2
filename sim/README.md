@@ -32,22 +32,22 @@ Die Tasten **Wasser** und **Dampf** öffnen Einstellungen. Die Ausgabe startet u
 - **Dampf** stellt Durchfluss (0,4–2,5 ml/s) und Zeitlimit (1–255 s) ein. Bei laufendem Dampf wird die gemeldete Dampftemperatur angezeigt. Das Zeitlimit ist eine Vorgabe, die Uhr zeigt die verstrichene Zeit.
 - **Spülen** zeigt die verstrichene Zeit und den aktuellen Maschinenfluss. Eine Dampfspülung wird gesondert bezeichnet.
 
-Schnelle Änderungen am selben Wert werden für 250 ms gesammelt. Gelbe Zahlen sind noch ausstehend. Die Anwendung schreibt ausschließlich geänderte Felder über den Workflow und prüft sie durch erneutes Lesen. Die Bestätigung gilt für den Tablet-Workflow. Sie belegt keine sofortige Wirkung an der Maschine im laufenden Bezug. Die Anzeige selbst sendet keine Start- oder Stoppbefehle für diese Vorgänge.
+Schnelle Änderungen am selben Wert werden für 250 ms gesammelt. Gelbe Zahlen sind noch ausstehend. Die Anwendung schreibt ausschließlich geänderte Felder über den Workflow und prüft sie anhand der Antwort. Währenddessen kannst du die Seite verlassen. Die Bestätigung gilt für den Tablet-Workflow. Sie belegt keine sofortige Wirkung an der Maschine im laufenden Bezug. Die Anzeige selbst sendet keine Start- oder Stoppbefehle für diese Vorgänge.
 
 ### Automatisch wiegen
 
 Ein grüner Punkt neben **Waage** zeigt aktuelle Messwerte an. Ohne frische Messwerte wird der Punkt grau. WLAN und Akku gehören im Simulator zum Mac. Das WLAN-Symbol ist bei erkanntem Funknetz weiß und sonst grau. Der Akkustand erscheint nur im Batteriebetrieb. Für den Core2 sind später WLAN-Verbindungsstatus, `M5.Power.getBatteryLevel()` und die VBUS-Messung am Gerät zu prüfen.
 
-1. Leeren Bohnenbecher auf die verbundene Waage stellen. Zweimal innerhalb von 350 ms auf **Bohnen** tippen. Das löst Tara aus. Auf den gemessenen Nullpunkt warten.
+1. Leeren Bohnenbecher auf die verbundene Waage stellen. Auf **Bohnen** tippen und innerhalb von 350 ms ein zweites Mal an dieselbe Stelle tippen. Die Waage öffnet sich schon beim ersten Tipp. Das löst Tara aus. Auf den gemessenen Nullpunkt warten.
 2. Bohnen einfüllen. Die Anzeige meldet ein stabiles Gewicht ab 1 g nach mindestens 700 ms mit maximal 0,2 g Schwankung. Wenn man nachfüllt, muss sich der Wert erneut stabilisieren.
 3. Bei **Stabil** den Becher abheben. Der letzte stabile Wert bleibt beim Greifen für 650 ms erhalten, auch wenn der Druck kurz ansteigt. Der erste entlastete Messwert muss in diesem Fenster eintreffen. Die anschließende Nullpunktprüfung darf darüber hinaus dauern. Sobald die Waage für mindestens 300 ms und drei Messungen auf den Nullpunkt (bis +0,3 g) oder darunter zurückkehrt, wird die letzte stabile Dosis übernommen. Auch ein kurzer negativer Ausschlag mit anschließender Rückkehr auf null zählt. Die Anzeige hält währenddessen die Dosis fest. Bei einer Ratio wird das neue Zielgewicht mitgesendet.
 4. Abbrechen beendet die Messung. Ein fehlender Nullpunkt, längere Datenlücken, ein Zustandswechsel zum Bezug oder fehlende Stabilität beim Abheben verhindern die Übernahme. Die Automatik endet nach spätestens 90 Sekunden. Die Grenzwerte sind Versuchsparameter.
 
 ### Profil und Rückmeldung
 
-Die erste Profilseite priorisiert TurboTurbo, Gentle and sweet (Mild und süßlich) und Adaptive v2. Bei gleichem Namen steht die individuelle Variante vor dem Standard. Das angezeigte Profilgewicht dient zur Unterscheidung. Es ist keine Zusage über das aktive Ziel. Für den Gewichtsstopp gilt das im Workflow gelesene `context.targetYield`. Die Pumpe kann in einzelnen Schritten druck- oder flussgesteuert arbeiten.
+Die erste Profilseite übernimmt die ersten drei Streamline-Favoriten in der Reihenfolge des Tablets. Core2 und Mac lesen dazu etwa alle 15 Sekunden die Plätze 0 bis 2 aus `GET /api/v1/store/streamline-app/favorite-profiles`. Die Zuordnung läuft über die Profil-ID. Angezeigt wird der Originaltitel. Freie, unbekannte oder doppelte Plätze werden mit weiteren Profilen aus der Liste aufgefüllt. Für den Gewichtsstopp gilt das im Workflow gelesene `context.targetYield`. Die Pumpe kann in einzelnen Schritten druck- oder flussgesteuert arbeiten.
 
-Nach einer Änderung liest der Simulator den Workflow erneut per GET. Erst nach Abgleich der Profilkennung, Dosis und Zielmenge erscheint **Vom Tablet gelesen**. Diese Meldung bestätigt Decaids Workflow, keine physische Rückmeldung der Maschine. Bei einem Konflikt das Tablet prüfen und neu laden.
+Core2 und Mac vergleichen den zurückgegebenen Workflow direkt mit der gewünschten Änderung. Bei einer passenden Antwort auf den PUT erscheint **Vom Tablet gelesen**. Ist die Antwort unvollständig oder widersprüchlich, fragt die Anwendung den Workflow per GET ab. Regelmäßige Hintergrundabfragen laufen weiter. Diese Meldung bestätigt Decaids Workflow, keine physische Rückmeldung der Maschine. Bei einem Konflikt das Tablet prüfen und neu laden.
 
 Beim erkannten Bezug vergleicht der Simulator den aktiven Workflow mit dem anschließend neu erschienenen Eintrag von `GET /api/v1/shots?limit=1&order=desc`. **Protokoll stimmt** bedeutet, dass Profilkennung, Dosis und Ziel übereinstimmen. Der Stoppgrund wird separat angezeigt, sofern vorhanden. Die Kennung kann sich auch bei geänderten Profilparametern unterscheiden. Ein fehlender Eintrag oder eine fehlende Kennung erlaubt keinen Vergleich. Der Vergleich prüft weder die tatsächliche Ausgabemenge noch selbstständig die Maschinenfirmware.
 
@@ -81,7 +81,7 @@ Beim erkannten Bezug vergleicht der Simulator den aktiven Workflow mit dem ansch
 
 ## API
 
-Die [Decaid-API](https://github.com/decentespresso/decaid/blob/main/doc/Api.md) dokumentiert die Profilliste unter `GET /api/v1/profiles` und das Zielgewicht unter `context.targetYield` im Workflow (`/api/v1/workflow`). Die Streams `/ws/v1/scale/snapshot` und `/ws/v1/machine/snapshot` liefern Live-Daten. Die Herkunft der drei Schnellzugriffe und die Version auf dem Tablet bleiben zu prüfen.
+Die [Decaid-API](https://github.com/decentespresso/decaid/blob/main/doc/Api.md) dokumentiert die Profilliste unter `GET /api/v1/profiles` und das Zielgewicht unter `context.targetYield` im Workflow (`/api/v1/workflow`). Die Streams `/ws/v1/scale/snapshot` und `/ws/v1/machine/snapshot` liefern Live-Daten.
 
 ## Tests
 

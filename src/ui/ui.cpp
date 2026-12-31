@@ -2,8 +2,10 @@
 #include "decaid.h"
 #include "weighing.h"
 #include <lvgl.h>
+#include <src/core/lv_obj_event_private.h> // LVGL 9.3 defines lv_hit_test_info_t here
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #ifndef ARDUINO
 #include <fstream>
@@ -92,6 +94,27 @@ void textAt(const char *s, int x, int y, unsigned color = white, const lv_font_t
 lv_obj_t *key(int x, int y, int w, int h, const char *s, lv_event_cb_t action,
               unsigned fill = tile, unsigned ink = white, const lv_font_t *font = &lv_font_montserrat_16) {
     auto b = box(x,y,w,h,fill,12);
+    // Extend into the unused bezel margins, never across adjacent keys.
+    if(action && (x==10 || x+w==310 || y==6)) {
+        lv_obj_set_ext_click_area(b,10);
+        lv_obj_add_flag(b,LV_OBJ_FLAG_ADV_HITTEST);
+        static bool back=true;
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            auto hit=lv_event_get_hit_test_info(e);
+            lv_area_t a;
+            lv_obj_get_coords(lv_event_get_target_obj(e),&a);
+            bool isBack=lv_event_get_user_data(e)!=nullptr;
+            if(a.x1==10) a.x1=0;
+            else if(isBack) a.x1-=8;
+            if(a.x2==309) a.x2=319;
+            else if(isBack) a.x2+=8;
+            if(a.y1==6) a.y1=0;
+            if(a.y2>=229) a.y2=239;
+            else if(isBack) a.y2+=8;
+            auto p=hit->point;
+            hit->res=p->x>=a.x1 && p->x<=a.x2 && p->y>=a.y1 && p->y<=a.y2;
+        },LV_EVENT_HIT_TEST,!std::strcmp(s,LV_SYMBOL_LEFT)?&back:nullptr);
+    }
     if (action) {
         lv_obj_add_flag(b,LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_color(b,lv_color_darken(lv_color_hex(fill),80),LV_STATE_PRESSED);

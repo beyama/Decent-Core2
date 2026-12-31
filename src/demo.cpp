@@ -11,7 +11,6 @@ decaid::Snapshot initial() {
     s.state="sleeping";
     s.simulated=true;
     s.profiles={"TurboTurbo","Gentle and sweet","Adaptive v2"};
-    s.labels={"TurboTurbo","Mild und suesslich","Adaptive v2"};
     s.ids={"turbo","gentle","adaptive"};
     s.profile=s.profiles.front();
     s.hash=s.ids.front();
@@ -31,6 +30,9 @@ void state(const char *name) {
 }
 }
 
+#ifdef CORE2_DEMO
+void demo::workflowAvailable(bool available) {model.workflow=available;}
+#endif
 void demo::power(int battery) { model.battery=battery; }
 
 void demo::press(Button key) {
@@ -47,7 +49,12 @@ void demo::press(Button key) {
     else state(key==Left ? "hotWater" : key==Right ? "steam" : "espresso");
 }
 
+#ifdef ARDUINO
+#include "backend.h"
+namespace simulation {
+#else
 namespace decaid {
+#endif
 void send(Action a,int index,int dose,int target,int setting) {
     model.result="Gesendet";
     switch (a) {

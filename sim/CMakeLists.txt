@@ -10,7 +10,7 @@ FetchContent_Declare(lvgl
     URL https://codeload.github.com/lvgl/lvgl/tar.gz/refs/tags/v9.3.0
     URL_HASH SHA256=4933becfd3603b29158a5d04138139582836ef2bc17beb6c39dccda9cb0d32e7)
 FetchContent_MakeAvailable(lvgl)
-add_library(touch_ui STATIC ../src/ui/ui.cpp)
+add_library(touch_ui STATIC ../src/ui/setup.cpp ../src/ui/ui.cpp)
 target_include_directories(touch_ui PUBLIC ../src/ui)
 target_compile_features(touch_ui PUBLIC cxx_std_17)
 target_link_libraries(touch_ui PUBLIC lvgl::lvgl)
@@ -36,3 +36,4 @@ target_include_directories(weighing_test PRIVATE ../src/ui)
 target_compile_features(weighing_test PRIVATE cxx_std_17)
 add_test(NAME automatic_weighing COMMAND weighing_test)
 add_test(NAME delayed_connection_error COMMAND kitchen --test-offline)
+add_test(NAME wifi_setup COMMAND core2-demo --test-setup)

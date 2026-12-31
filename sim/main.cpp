@@ -8,6 +8,7 @@
 #include "decaid.h"
 #ifdef CORE2_DEMO
 #include "demo.h"
+#include "setup.h"
 #endif
 #include <string>
 
@@ -67,6 +68,64 @@ void capture(const char *file) {
 }
 
 #ifdef CORE2_DEMO
+int testSetup() {
+    init();
+    using A=setupUI::Action;
+    static A last;
+    static size_t length;
+    setupUI::start([](A a,const char*,const char* key){
+        last=a; length=std::strlen(key);
+    },"10.0.0.1",true);
+    if(!setupUI::validHost("172.31.0.1") || setupUI::validHost("172.32.0.1") ||
+       setupUI::validHost("10.0.256.0") || setupUI::validHost("10.0.0.01")) return 1;
+    setupUI::results({{"A",false},{"B",false},{"C",false},{"Test",false}});
+    tap(160,20);
+    capture("fixture-ip.bmp");
+    tap(266,212);
+    if(last!=A::Address) return 2;
+    setupUI::addressSaved(true);
+    capture("fixture-wifi.bmp");
+    tap(100,210);
+    tap(150,70);
+    capture("fixture-keyboard.bmp");
+    auto displayed=[]() {
+        auto viewport=lv_obj_get_child(lv_screen_active(),0);
+        return std::string(lv_label_get_text(lv_obj_get_child(viewport,0)));
+    };
+    tap(108,214); // uppercase
+    tap(16,70);
+    if(displayed()!="Q") return 6;
+    advance(1100);
+    if(displayed()!="*") return 7;
+    tap(160,214); // digits
+    tap(16,70);
+    if(displayed()!="*1") return 8;
+    tap(276,22);
+    if(displayed()!="Q1") return 9;
+    tap(236,149); // inside the left edge of the wide delete key
+    if(displayed()!="Q") return 10;
+    tap(280,24);
+    if(displayed()!="*") return 11;
+    tap(130,24);
+    if(displayed()!="Q") return 12;
+    advance(15100);
+    if(displayed()!="*") return 13;
+    tap(280,215);
+    if(last!=A::Address) return 3;
+    for(int i=0;i<7;i++) tap(16+i*32,70);
+    tap(280,215);
+    advance(1100);
+    if(last!=A::Join || length!=8) return 4;
+    setupUI::failed("WLAN fehlgeschlagen");
+    setupUI::results({{"Test",false}});
+    tap(150,70);
+    tap(16,70);
+    tap(66,207);
+    advance(1100); // timer must not touch the previous field after leaving
+
+    tap(270,20);
+    return last==A::Demo ? 0 : 5;
+}
 int testDemo() {
     using S=ui::State;
     init();
@@ -75,7 +134,34 @@ int testDemo() {
     tap(160,115);
     advance(3100);
     if(ui::state()!=S::Ready) return 2;
+    tap(319,239);
+    if(ui::state()!=S::Sleep) return 19;
+    tap(160,115);
+    advance(3100);
+    if(ui::state()!=S::Ready) return 20;
+    demo::workflowAvailable(false);
+    advance(110);
+    tap(160,60);
+    if(ui::state()!=S::Ready) return 21;
+    capture("fixture-stale.bmp");
+    demo::workflowAvailable(true);
+    advance(110);
+    // Press the edge of a card while an unrelated battery update arrives.
+    pointer={1,39};
+    press(true);
+    demo::power(74);
+    advance(125);
+    press(false);
+    advance(100);
+    if(ui::state()!=S::Profiles) return 14;
+    tap(0,0);
+    if(ui::state()!=S::Ready) return 15;
+    tap(319,90);
+    if(ui::state()!=S::Target) return 16;
+    tap(63,5);
+    if(ui::state()!=S::Ready) return 17;
     tap(60,120);
+    if(ui::state()!=S::Weigh) return 18;
     tap(60,120);
     if(ui::state()!=S::AutoWeigh) return 3;
     for(int i=0;i<60;i++) advance(100);
@@ -305,6 +391,7 @@ int test(bool save) {
 
 int main(int argc, char **argv) {
 #ifdef CORE2_DEMO
+    if(argc==2 && !std::strcmp(argv[1],"--test-setup")) return testSetup();
     if(argc==2 && !std::strcmp(argv[1],"--test")) return testDemo();
     if(argc!=1) return 1;
     constexpr bool live=true;
@@ -352,20 +439,32 @@ int main(int argc, char **argv) {
             }
             return false;
         };
-        if(!waitFor([](auto d){return d.workflow && d.scale && d.state=="sleeping" && d.profiles.size()==4;})) return 2;
+        if(!waitFor([](auto d){return d.workflow && d.scale && d.state=="sleeping" && d.profiles.size()==4 && d.favorites.size()==3;})) return 2;
         if(ui::state()!=ui::State::Sleep) return 14;
         capture("fixture-sleep.bmp");
         tap(150,110);
+        if(ui::state()!=ui::State::Waking) return 32;
+        capture("fixture-waking.bmp");
+        tap(150,110); // Must not submit a second wake command.
         if(!waitFor([](auto d){return d.state=="idle" && !d.pending;})) return 3;
+        if(ui::state()!=ui::State::Waking) return 33;
+        if(!waitFor([](auto d){return d.state=="sleeping";})) return 34;
+        if(ui::state()!=ui::State::Waking) return 35;
         if(!waitFor([](auto d){return !d.scale;})) return 15;
         capture("fixture-no-scale.bmp");
         if(!waitFor([](auto d){return d.scale;})) return 16;
+        if(!waitFor([](auto d){return d.state=="idle" && ui::state()==ui::State::Ready;})) return 36;
         capture("fixture-awake.bmp");
         tap(61,205);
         capture("fixture-water-preset.bmp");
         tap(280,95);
         tap(280,95);
         tap(40,160);
+        advance(300);
+        tap(1,1);
+        if(ui::state()!=ui::State::Ready || !decaid::read().pending) return 30;
+        tap(61,205);
+        if(ui::state()!=ui::State::Water) return 31;
         if(!waitFor([](auto d){return d.waterTemp==82 && d.waterVolume==190 && !d.pending;})) return 18;
         tap(38,28);
         tap(180,200);
@@ -395,7 +494,8 @@ int main(int argc, char **argv) {
         tap(180,200);
         tap(150,60);
         capture("fixture-profiles.bmp");
-        if(decaid::read().ids!=std::vector<std::string>{"turbo","sweet","adaptive","stock"}) return 10;
+        auto catalog=decaid::read();
+        if(decaid::profileOrder(catalog)!=std::vector<int>{3,0,1,2}) return 10;
         tap(150,80);
         tap(235,120);
         tap(100,25);
@@ -419,7 +519,7 @@ int main(int argc, char **argv) {
         capture("fixture-weigh.bmp");
         if(!waitFor([](auto d){return d.dose==17.4 && d.target==34.8 && !d.pending;})) return 12;
         capture("fixture-accepted.bmp");
-        tap(280,205);
+        tap(319,239);
         if(!waitFor([](auto d){return d.state=="sleeping";}) || ui::state()!=ui::State::Sleep) return 17;
         if(!waitFor([](auto d){return d.state=="espresso";})) return 6;
         for(int i=0;i<50;i++) {SDL_Delay(100);advance(100);}
@@ -442,6 +542,9 @@ int main(int argc, char **argv) {
         std::printf("state=%s/%s profiles=%zu workflow=%s scale=%d pressure=%.2f flow=%.2f group=%.2f\n",
             s.state.c_str(),s.substate.c_str(),s.profiles.size(),s.profile.c_str(),s.scale,s.pressure,s.flow,s.temperature);
         std::printf("WebSocket frames: %u\n",s.frames);
+        auto order=decaid::profileOrder(s);
+        for(size_t i=0;i<order.size() && i<3;i++)
+            std::printf("Slot %zu: %s\n",i+1,s.profiles[order[i]].c_str());
         capture("live.bmp");
         return s.state.empty() || !s.workflow;
     }

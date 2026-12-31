@@ -1,5 +1,7 @@
 #include "ui.h"
 #include "demo.h"
+#include "network.h"
+#include "decaid.h"
 #include <lvgl.h>
 #include <M5Unified.h>
 
@@ -49,30 +51,45 @@ void setup() {
     auto pointer=lv_indev_create();
     lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(pointer,touch);
+    lv_timer_set_period(lv_indev_get_read_timer(pointer),8);
+    network::begin();
+    if(network::settings()) return;
     ui::start();
     ui::startLive();
 }
 void loop() {
     M5.update();
-    if (M5.BtnA.wasPressed()) demo::press(demo::Left);
-    if (M5.BtnB.wasPressed()) demo::press(demo::Center);
-    if (M5.BtnC.wasPressed()) demo::press(demo::Right);
+    if(!network::settings() && M5.BtnB.pressedFor(1200)) network::openSettings();
+    if(network::demo()) {
+        if(M5.BtnA.wasPressed()) demo::press(demo::Left);
+        if(M5.BtnB.wasClicked()) demo::press(demo::Center);
+        if(M5.BtnC.wasPressed()) demo::press(demo::Right);
+    }
     static uint32_t checked=0;
     if(!checked || millis()-checked>5000) {
         checked=millis();
         int usb=M5.Power.getVBUSVoltage();
-        demo::power(usb>=0 && usb<4000 ? M5.Power.getBatteryLevel() : -1);
+        int battery=usb>=0 && usb<4000 ? M5.Power.getBatteryLevel() : -1;
+        if(network::demo()) demo::power(battery);
+        else network::power(battery);
     }
-    ui::update();
+    if(network::settings()) network::update();
+    else ui::update();
     lv_timer_handler();
     static int previous=-1;
-    const int page=int(ui::state());
+    const int page=network::settings() ? -1 : int(ui::state());
     if(previous!=page || Serial.available()) {
+        bool requested=Serial.available();
         while(Serial.available()) Serial.read();
+        if(requested && !network::settings() && !network::demo()) {
+            auto s=decaid::read();
+            Serial.printf("DECAID wifi=%d workflow=%d profiles=%u frames=%u scale=%d favorites=%u\n",
+                s.wifi,s.workflow,unsigned(s.ids.size()),s.frames,s.scale,unsigned(s.favorites.size()));
+        }
         lv_mem_monitor_t mem{};
         lv_mem_monitor(&mem);
-        Serial.printf("CORE2 DEMO 320x240 page=%d touch=%d heap=%u lvfree=%u uptime=%u\n",
-            page,M5.Touch.isEnabled(),ESP.getFreeHeap(),unsigned(mem.free_size),millis());
+        Serial.printf("CORE2 %s 320x240 page=%d touch=%d heap=%u lvfree=%u uptime=%u\n",
+            network::settings()?"SETUP":network::demo()?"DEMO":"LIVE",page,M5.Touch.isEnabled(),ESP.getFreeHeap(),unsigned(mem.free_size),millis());
         previous=page;
     }
     delay(4);

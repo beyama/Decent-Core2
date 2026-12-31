@@ -61,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
                 old, stale = stale, None
                 return self.respond(old)
             return self.respond(workflow)
+        if self.path=="/api/v1/store/streamline-app/favorite-profiles":
+            return self.respond({"0":"turbo","1":"stock","2":"sweet","3":"adaptive","4":None})
         if self.path.endswith("/profiles"):
             return self.respond(profiles)
         if self.path.endswith("/machine/state"):
@@ -86,6 +88,9 @@ class Handler(BaseHTTPRequestHandler):
             workflow["context"].update(patch.get("context", {}))
             if "profile" in patch:
                 workflow["profile"] = patch["profile"]
+            # No workflow in this acknowledgement. The client must read back.
+            if patch == {"hotWaterData":{"volume":190}}:
+                return self.respond({})
             return self.respond(workflow)
         elif self.path == "/api/v1/machine/state/sleeping":
             state = "sleeping"
@@ -119,6 +124,9 @@ class Handler(BaseHTTPRequestHandler):
                         obj = {"status":"disconnected"}
                 else:
                     mode="espresso" if shot else "idle" if t>=6 else state
+                    # A stale sleeping snapshot follows the first idle frames.
+                    if awake and 0.30 < time.monotonic()-awake < 0.75:
+                        mode="sleeping"
                     elapsed=time.monotonic()-cycle if cycle else -1
                     if 0<=elapsed<5: mode="hotWater" if elapsed<2 else "steam" if elapsed<4 else "flush"
                     obj = {"state":{"state":mode},"steamTemperature":156,

@@ -58,7 +58,8 @@ void machine(NSDictionary *frame, bool streamed = false) {
     data.mixTarget=measure(frame[@"targetMixTemperature"]);
     machineAt = Clock::now();
 }
-void workflow(NSDictionary *frame) {
+bool verifyPoll=false;
+void parseWorkflow(NSDictionary *frame,Snapshot& data) {
     NSDictionary *profile = object(frame[@"profile"]);
     NSDictionary *context = object(frame[@"context"]);
     data.hash = string(frame[@"profileHash"]).UTF8String;
@@ -76,6 +77,9 @@ void workflow(NSDictionary *frame) {
     data.steamFlow=setting(steam[@"flow"],10);
     data.steamTime=setting(steam[@"duration"]);
     data.workflow = !data.profile.empty();
+}
+void workflow(NSDictionary *frame) {
+    parseWorkflow(frame,data);
     workflowAt = Clock::now();
 }
 void later(int seconds, dispatch_block_t callback) {
@@ -139,10 +143,15 @@ void poll(bool state) {
             std::lock_guard lock(guard);
             if (state) {
                 if (code == 200) machine(frame);
-                data.error = error ? "Tablet offline" : code == 500 &&
+                data.error = error ? "Keine Antwort von Decaid" : code == 500 &&
                     [[frame description] containsString:@"machine not connected"] ? "Getrennt" :
                     code != 200 ? "HTTP "+std::to_string(code) : "Keine Daten";
-            } else if (code == 200 && !data.pending && requested >= workflowAt) workflow(frame);
+            } else if (code == 200 && !data.pending && requested >= workflowAt) {
+                Snapshot actual;
+                parseWorkflow(frame,actual);
+                if(actual.workflow && (!verifyPoll || verified(actual,data))) workflow(frame);
+                verifyPoll=false;
+            }
         }
         later(2,^{poll(state);});
     }] resume];
@@ -155,71 +164,65 @@ void profiles() {
             later(15,^{profiles();});
             return;
         }
-        // Preserve the record/profile pairing even when two variants share a title.
-        NSMutableArray *ordered = [list mutableCopy];
-        NSUInteger pos=0;
-        for (NSString *name in @[@"TurboTurbo",@"Gentle and sweet",@"Adaptive v2"]) {
-            NSUInteger best=NSNotFound;
-            for (NSUInteger i=pos;i<ordered.count;i++) {
-                NSDictionary *row=object(ordered[i]);
-                if (![string(object(row[@"profile"])[@"title"]) isEqualToString:name]) continue;
-                best=i;
-                if (![row[@"isDefault"] isEqual:@YES]) break;
-            }
-            if (best==NSNotFound) continue;
-            id item=ordered[best];
-            [ordered removeObjectAtIndex:best];
-            [ordered insertObject:item atIndex:pos++];
-        }
-        NSMutableArray *items = [NSMutableArray array];
-        std::vector<std::string> titles;
-        std::vector<std::string> labels, ids;
-        for (id item in ordered) {
-            NSDictionary *profile = object(object(item)[@"profile"]);
-            NSString *title = string(profile[@"title"]);
-            if (!title.length || ![profile[@"steps"] isKindOfClass:NSArray.class]) continue;
-            [items addObject:profile];
-            titles.emplace_back(title.UTF8String);
-            ids.emplace_back(string(object(item)[@"id"]).UTF8String);
-            NSString *display=[title isEqualToString:@"Gentle and sweet"] ? @"Mild und suesslich" : title;
-            if ([title isEqualToString:@"TurboTurbo"] || [title isEqualToString:@"Adaptive v2"]) {
-                display=[NSString stringWithFormat:@"%@  /  %g g",title,number(profile[@"target_weight"])];
-            }
-            labels.emplace_back(display.UTF8String);
-        }
         std::lock_guard lock(guard);
-        records = [items copy];
-        data.labels=std::move(labels);
-        data.ids=std::move(ids);
-        data.profiles = std::move(titles);
+        NSMutableArray *items=records ? [records mutableCopy] : [NSMutableArray array];
+        for(id item in list) {
+            NSDictionary *row=object(item);
+            NSDictionary *profile=object(row[@"profile"]);
+            NSString *title=string(profile[@"title"]);
+            NSString *identifier=string(row[@"id"]);
+            if(!title.length || !identifier.length || ![profile[@"steps"] isKindOfClass:NSArray.class]) continue;
+            if(std::find(data.ids.begin(),data.ids.end(),identifier.UTF8String)!=data.ids.end()) continue;
+            [items addObject:profile];
+            data.profiles.emplace_back(title.UTF8String);
+            data.ids.emplace_back(identifier.UTF8String);
+        }
+        records=[items copy];
     }] resume];
 }
-// Keep pending set across PUT and read-back. Ignore older periodic GETs.
-void verify(NSDictionary *written, int attempts) {
-    NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://%@/api/v1/workflow",authority]];
+void favorites() {
+    NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://%@/api/v1/store/streamline-app/favorite-profiles",authority]];
     [[session dataTaskWithURL:url completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){
-        auto actual=object(parse(bytes));
-        bool ok=!error && [(NSHTTPURLResponse*)response statusCode]==200 &&
-            string(written[@"profileHash"]).length &&
-            [string(written[@"profileHash"]) isEqual:string(actual[@"profileHash"])];
-        for (NSString *field in @[@"targetDoseWeight",@"targetYield"]) {
-            if (number(object(actual[@"context"])[field])!=number(object(written[@"context"])[field])) ok=false;
-        }
-        for (NSString *section in @[@"hotWaterData",@"steamSettings"]) {
-            for (NSString *key in @[@"volume",@"targetTemperature",@"duration",@"flow"]) {
-                id expected=object(written[section])[key];
-                if (expected && ![expected isEqual:object(actual[section])[key]]) ok=false;
+        id slots=parse(bytes);
+        bool reload=false;
+        if(!error && [(NSHTTPURLResponse*)response statusCode]==200 && [slots isKindOfClass:NSDictionary.class]) {
+            std::vector<std::string> next;
+            for(NSString *key in @[@"0",@"1",@"2"]) {
+                NSString *identifier=string(slots[key]);
+                if(identifier.length) next.emplace_back(identifier.UTF8String);
+            }
+            std::lock_guard lock(guard);
+            if(next!=data.favorites) {
+                data.favorites=std::move(next);
+                reload=!data.ids.empty() && unknownFavorite(data);
             }
         }
-        if (!ok && attempts>1) {
-            later(1,^{verify(written,attempts-1);});
+        if(reload) profiles();
+        later(15,^{favorites();});
+    }] resume];
+}
+// A complete PUT result needs no round-trip. GET only for ambiguous replies.
+void acknowledge(WorkflowChange change,NSDictionary *frame,int remaining) {
+    Snapshot actual;
+    parseWorkflow(frame,actual);
+    {
+        std::lock_guard lock(guard);
+        bool ok=change.confirmed(actual,data);
+        if(ok || !remaining) {
+            if(actual.workflow) workflow(frame);
+            verifyPoll=ok;
+            data.result=ok ? "Gesendet" : "Tablet pruefen";
+            data.pending=false;
             return;
         }
-        std::lock_guard lock(guard);
-        if (actual.count) workflow(actual);
-        data.result=ok ? "Gesendet" : "Tablet pruefen";
-        data.pending=false;
-    }] resume];
+    }
+    later(remaining==2 ? 0 : 1,^{
+        NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"http://%@/api/v1/workflow",authority]];
+        [[session dataTaskWithURL:url completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){
+            bool valid=!error && [(NSHTTPURLResponse*)response statusCode]==200;
+            acknowledge(change,valid ? object(parse(bytes)) : @{},remaining-1);
+        }] resume];
+    });
 }
 void stream(bool scale);
 void receive(NSURLSessionWebSocketTask *socket, bool scale) {
@@ -274,7 +277,7 @@ bool connect(const char *host) {
         config.connectionProxyDictionary = @{};
         session = [NSURLSession sessionWithConfiguration:config delegate:[KitchenSession new] delegateQueue:nil];
         worker = dispatch_queue_create("kitchen.decaid",DISPATCH_QUEUE_SERIAL);
-        dispatch_async(worker,^{poll(true); poll(false); profiles(); stream(true); stream(false); hostStatus();});
+        dispatch_async(worker,^{poll(true); poll(false); favorites(); profiles(); stream(true); stream(false); hostStatus();});
         return true;
     }
 }
@@ -355,7 +358,7 @@ void send(Action action, int index, int dose, int target, int setting) {
         [[session dataTaskWithRequest:req completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){
             NSInteger code=[(NSHTTPURLResponse*)response statusCode];
             if (body && !error && code>=200 && code<300) {
-                verify(object(parse(bytes)),3);
+                acknowledge({action,index,dose,target,setting},object(parse(bytes)),2);
                 return;
             }
             std::lock_guard done(guard);

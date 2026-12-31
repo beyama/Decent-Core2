@@ -39,12 +39,17 @@ void fit(lv_obj_t *o, int w) {
     lv_label_set_long_mode(o,LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(o,LV_TEXT_ALIGN_CENTER,0);
 }
-void sendLive(Action action) {
-    if (device.pending || !changes.empty()) return;
+bool sendLive(Action action) {
+    if (device.pending || !changes.empty()) {
+        notice="Bitte kurz warten";
+        noticeAt=lv_tick_get();
+        return false;
+    }
     decaid::send(action);
     noticeAt=lv_tick_get();
     notice="Anfrage ...";
     redraw=true;
+    return true;
 }
 void submit(Edit field) {
     Patch patch;
@@ -72,6 +77,7 @@ void syncWorkflow() {
             }
         } else {
             changes.clear();
+            if(device.workflow && current==S::Ready) importWorkflow();
             conflict=true;
             notice=device.result=="Gesendet" ? "Bitte Tablet pruefen" : device.result;
         }
@@ -114,16 +120,47 @@ void connectionScreen() {
         "Keine Maschinendaten" : device.error.c_str();
     label(screen,reason,&lv_font_montserrat_20,coral,LV_ALIGN_CENTER,0,-15);
     label(screen,"Verbinde erneut ...",&lv_font_montserrat_16,muted,LV_ALIGN_CENTER,0,20);
+#ifdef ARDUINO
+    label(screen,"WLAN: Mitte unten halten",&lv_font_montserrat_14,blue,LV_ALIGN_CENTER,0,82);
+#endif
 }
 
+// A successful PUT only acknowledges the command. During startup Decaid
+// can briefly report sleeping again after the first awake snapshot.
+bool awakeCandidate=false;
+uint32_t awakeSince=0;
+void updateWaking() {
+    const bool timeout=lv_tick_elaps(since)>=8000;
+    if(device.state=="sleeping") {
+        awakeCandidate=false;
+        if(!device.pending && (device.result!="Gesendet" || timeout)) {
+            notice=timeout ? "Aufwecken nicht bestaetigt" : device.result;
+            noticeAt=lv_tick_get();
+            change(S::Sleep);
+        }
+        return;
+    }
+    if(!awakeCandidate) {
+        awakeCandidate=true;
+        awakeSince=lv_tick_get();
+    }
+    if(device.simulated || timeout || lv_tick_elaps(awakeSince)>=750) {
+        notice.clear();
+        change(S::Ready);
+    }
+}
 void wakeScreen() {
-    auto wake=key(49,47,222,146,"",device.pending ? nullptr : +[](lv_event_t*){
-        sendLive(Action::Wake);
+    const bool waking=current==S::Waking || device.pending;
+    auto wake=key(49,47,222,146,"",waking ? nullptr : +[](lv_event_t*){
+        if(sendLive(Action::Wake)) {
+            awakeCandidate=false;
+            change(S::Waking);
+        }
     },0x1d303a);
     lv_obj_set_style_radius(wake,32,0);
     lv_obj_set_style_bg_color(wake,lv_color_hex(0x325264),LV_STATE_PRESSED);
     label(wake,LV_SYMBOL_POWER,&lv_font_montserrat_40,blue,LV_ALIGN_CENTER,0,-20);
-    label(wake,device.pending ? "Aufwecken ..." : "Aufwecken",
+    label(wake,waking ? "Aufwecken ..." : "Aufwecken",
           &lv_font_montserrat_20,white,LV_ALIGN_CENTER,0,29);
     liveStatus=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,200);
 }
@@ -149,10 +186,11 @@ void beansTap(lv_event_t*) {
     if (!waitingTap || lv_tick_elaps(tapAt)>350) {
         waitingTap=true;
         tapAt=lv_tick_get();
+        change(S::Weigh);
         return;
     }
     waitingTap=false;
-    if (!device.scale || device.pending || !changes.empty() || !preparing()) {
+    if (!device.scale || device.pending || !changes.empty() || !preparing() || conflict || !device.workflow) {
         notice=device.scale ? "Bitte kurz warten" : "Keine Waagendaten";
         noticeAt=lv_tick_get();
         return;
@@ -204,7 +242,9 @@ void liveOverview() {
     label(screen,status,&lv_font_montserrat_16,idleNow()?mint:amber,LV_ALIGN_TOP_RIGHT,-14,10);
     bool editable=preparing() && device.workflow && !conflict;
     auto p=key(10,38,300,45,"",editable ? +[](lv_event_t*){page=0;change(S::Profiles);} : nullptr);
-    fit(label(p,device.workflow ? profileName().c_str() : "Workflow fehlt",&lv_font_montserrat_16,white,LV_ALIGN_CENTER),276);
+    // A missed poll invalidates editing, not the last confirmed recipe.
+    const bool cached=!device.workflow && !baseProfile.empty();
+    fit(label(p,cached ? baseProfile.c_str() : device.workflow ? profileName().c_str() : "Lade Workflow ...",&lv_font_montserrat_16,white,LV_ALIGN_CENTER),276);
     auto card=[](int x,const char *name,int amount,lv_event_cb_t action){
         auto b=key(x,89,146,63,"",action);
         label(b,name,&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,5);
@@ -212,12 +252,11 @@ void liveOverview() {
         snprintf(s,sizeof s,"%.1f g",amount/10.);
         label(b,amount ? s : "--",&lv_font_montserrat_20,white,LV_ALIGN_BOTTOM_MID,0,-6);
     };
-    card(10,"Bohnen",device.workflow ? recipe.dose : 0,editable ? beansTap : nullptr);
-    card(164,"Stopp",device.workflow ? recipe.grams10() : 0,editable ? +[](lv_event_t*){
+    card(10,"Bohnen",cached ? int(std::round(baseDose*10)) : device.workflow ? recipe.dose : 0,editable ? beansTap : nullptr);
+    card(164,"Stopp",cached ? int(std::round(baseTarget*10)) : device.workflow ? recipe.grams10() : 0,editable ? +[](lv_event_t*){
         if(device.workflow && recipe.dose) {editTarget(); if(!draft.fixed && !draft.ratio) draft.ratio=20;}
     } : nullptr);
     liveStatus=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,155);
-    if (device.pending || applying) return;
     if (conflict) key(10,179,300,53,"Vom Tablet neu laden",[](lv_event_t*){if(device.workflow){notice.clear();importWorkflow();}},amber,bg);
     else if (preparing()) {
         key(10,177,115,55,"Wasser",[](lv_event_t*){modes::open(S::Water);},tile,blue);
@@ -227,7 +266,8 @@ void liveOverview() {
 }
 void liveProfiles() {
     key(10,6,46,44,LV_SYMBOL_LEFT,[](lv_event_t*){change(S::Ready);});
-    int count=(int)device.profiles.size();
+    const auto order=decaid::profileOrder(device);
+    int count=int(order.size());
     char s[40];
     snprintf(s,sizeof s,"%d / %d",page/3+1,(count+2)/3);
     textAt(count ? s : "Lade ...",76,18);
@@ -235,18 +275,22 @@ void liveProfiles() {
     key(258,6,52,44,LV_SYMBOL_DOWN,[](lv_event_t*){page=page+3<(int)device.profiles.size()?page+3:0;redraw=true;});
     static int slots[3];
     for(int i=0;i<3 && page+i<count;i++) {
-        slots[i]=page+i;
+        slots[i]=order[page+i];
         auto b=key(10,58+i*59,300,53,"",[](lv_event_t *e){
             recipe.profile=*static_cast<int*>(lv_obj_get_user_data(lv_event_get_target_obj(e)));
             submit(Edit::Profile);
             change(S::Ready);
         });
         lv_obj_set_user_data(b,&slots[i]);
-        fit(label(b,device.labels[page+i].c_str(),&lv_font_montserrat_16,white,LV_ALIGN_CENTER),284);
+        fit(label(b,device.profiles[slots[i]].c_str(),&lv_font_montserrat_16,white,LV_ALIGN_CENTER),284);
     }
 }
 void liveWeigh() {
     doseTabs(false);
+    // Retain the original bean card's hit area for the second tap.
+    if(waitingTap) key(10,89,146,63,"",[](lv_event_t* e){
+        if(waitingTap && lv_tick_elaps(tapAt)<=350) beansTap(e);
+    },bg);
     liveStatus=label(screen,"",&lv_font_montserrat_16,muted,LV_ALIGN_TOP_MID,0,64);
     liveMass=label(screen,"",&lv_font_montserrat_32,mint,LV_ALIGN_TOP_MID,0,103);
     key(10,174,88,56,"Tara",[](lv_event_t*){if(device.scale && preparing()) sendLive(Action::Tare);});
@@ -318,17 +362,16 @@ void plot() {
 void liveUpdate() {
     if(!redraw && lv_tick_elaps(lastRead)<100) return;
     lastRead=lv_tick_get();
-    auto old=device;
+    auto old=std::move(device);
     device=decaid::read();
     bool changed=old.state!=device.state || old.workflow!=device.workflow ||
-        old.pending!=device.pending || old.error!=device.error || old.profiles.size()!=device.profiles.size();
+        (current==S::Sleep && old.pending!=device.pending) ||
+        (current==S::Offline && old.error!=device.error) ||
+        (current==S::Profiles && (old.profiles.size()!=device.profiles.size() || old.favorites!=device.favorites));
     if (!device.pending && !applying && notice=="Anfrage ...") notice=device.result;
     if (!device.pending && lv_tick_elaps(noticeAt)>5000) notice.clear();
-    if (current!=S::Ready || !preparing() || conflict || !device.workflow) waitingTap=false;
-    if (waitingTap && lv_tick_elaps(tapAt)>350) {
+    if(current!=S::Weigh || !preparing() || conflict || !device.workflow || lv_tick_elaps(tapAt)>350)
         waitingTap=false;
-        change(S::Weigh);
-    }
     modes::navigate();
     modes::sync();
     syncWorkflow();
@@ -351,6 +394,8 @@ void liveUpdate() {
     } else if (device.state.empty()) {
         S next=initialWait() ? S::Checking : S::Offline;
         if (current!=next) change(next);
+    } else if (current==S::Waking) {
+        updateWaking();
     } else if (device.state=="sleeping") {
         if (current!=S::Sleep) {
             if (current==S::Shot) decaid::auditShot(false);
@@ -364,12 +409,25 @@ void liveUpdate() {
     if (!device.state.empty()) connectedOnce=true;
     if ((current==S::Ready || current==S::Profiles || current==S::Sleep || current==S::Offline) && changed) redraw=true;
     if ((old.scale!=device.scale || old.wifi!=device.wifi || old.battery!=device.battery) && (current==S::Ready || current==S::AutoWeigh)) redraw=true;
+    static S drawn=S::Checking;
+    static bool deferred=false;
+    if(deferred) {redraw=true; deferred=false;}
+    if(redraw && drawn==current) {
+        // Keep the pressed object alive until LVGL has delivered CLICKED.
+        auto pointer=lv_indev_get_next(nullptr);
+        if(pointer && lv_indev_get_state(pointer)==LV_INDEV_STATE_PRESSED) {
+            redraw=false;
+            deferred=true;
+            return;
+        }
+    }
     if (redraw) {
+        drawn=current;
         lv_obj_clean(screen);
         liveStatus=liveMass=nullptr;
         switch(current) {
             case S::Water: case S::Steam: case S::Flush: modes::drawPage(); break;
-            case S::Sleep: wakeScreen(); break;
+            case S::Sleep: case S::Waking: wakeScreen(); break;
             case S::Checking: case S::Offline: connectionScreen(); break;
             case S::AutoWeigh: weighAutomatically(); break;
             case S::Weigh: liveWeigh(); break;
@@ -394,13 +452,16 @@ void liveUpdate() {
         else if (weighing.phase==Weighing::Stable) hint="Stabil  /  Becher abheben";
         else if (weighing.phase==Weighing::Removing) hint=lifted ? "Gewicht wird gespeichert ..." : "Kein stabiler Wert";
         lv_label_set_text(liveStatus,hint);
+    } else if (current==S::Waking) {
+        lv_label_set_text(liveStatus,"Warte auf die Maschine ...");
     } else if (current==S::Sleep) {
         lv_label_set_text(liveStatus,device.pending || notice=="Gesendet" ? "" : notice.c_str());
     } else if (liveStatus || liveMass) {
         char s[64];
         snprintf(s,sizeof s,"%.1f g",device.grams);
         if(liveMass) lv_label_set_text(liveMass,device.scale?s:"--");
-        if(liveStatus) lv_label_set_text(liveStatus,device.pending ? (applying ? "Pruefe mit Decaid ..." : "Warte auf Decaid ...") :
+        if(liveStatus) lv_label_set_text(liveStatus,current==S::Ready && !device.workflow && !baseProfile.empty() ?
+            "Letzte Werte / aktualisiere ..." : device.pending ? (applying ? "Pruefe mit Decaid ..." : "Warte auf Decaid ...") :
             !notice.empty()?notice.c_str():conflict ? "Tablet geaendert" :
             liveMass ? (device.scale?"Waage verbunden":"Keine Waagendaten") : "");
     }

@@ -1,4 +1,4 @@
-"""Read-only status probe for the Core2 demo (some USB adapters reset on open)."""
+"""Read-only status probe for the Core2 (some USB adapters reset on open)."""
 import sys
 import time
 import serial
@@ -13,7 +13,7 @@ with serial.Serial(port=None, baudrate=115200, timeout=0.4, write_timeout=2) as 
         line = port.readline().decode("utf-8", "replace").strip()
         if line:
             print(line)
-        if line.startswith("CORE2 DEMO ") and "touch=1" in line:
+        if line.startswith("CORE2 ") and "touch=1" in line:
             break
     else:
-        sys.exit("Keine Antwort der Touch-Demo. Port und Firmware prüfen.")
+        sys.exit("Keine Antwort der Core2-Firmware. Port und Firmware prüfen.")

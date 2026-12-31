@@ -15,7 +15,7 @@ usage() {
 ./dev test             Mac bauen und UI-Tests ausführen
 ./dev check            Zusätzlich lokale Decaid-Simulation und Firmware-Build
 ./dev build            Nur Core2-Firmware bauen
-./dev flash [PORT] [--full]   Touch-Demo auf den Core2 spielen
+./dev flash [PORT] [--full]   Firmware auf den Core2 spielen
 ./dev status [PORT]    Touch und Firmware über USB prüfen
 ./dev fast             Optionales Werkzeug für Differenz-Uploads installieren
 HELP
@@ -40,7 +40,9 @@ case "$cmd" in
             check)
                 ./sim/run.sh --test
                 (cd .pio/kitchen-mac && python3 ../../sim/live_test.py ./kitchen)
-                exec "$PIO" run -e core2 ;;
+                "$PIO" run -e core2
+                c++ -std=c++17 -Isrc -Isrc/ui -I.pio/libdeps/core2/ArduinoJson/src sim/protocol_test.cpp -o .pio/protocol-test
+                exec .pio/protocol-test ;;
         esac ;;
     live)
         [ "$#" -le 1 ] || fail "Siehe ./dev help"

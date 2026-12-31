@@ -33,8 +33,9 @@ bool queued() {
 void clearQueue() {
     for(int &value:desired) value=-1;
 }
+void refresh();
 void adjustField(int i,int direction) {
-    if(!device.workflow || conflict || !changes.empty()) return;
+    if(!device.workflow || conflict) return;
     const Field &f=fields[i];
     int v=desired[i]>=0 ? desired[i] : device.*(f.member);
     if(v<0 || v>f.maximum || (v==0 && direction<0)) return;
@@ -43,6 +44,7 @@ void adjustField(int i,int direction) {
     desired[i]=next;
     touched=lv_tick_get();
     feedback.clear();
+    refresh();
 }
 void sync() {
     if(inflight>=0 && !device.pending) {
@@ -53,11 +55,13 @@ void sync() {
         else if(desired[i]==sent) desired[i]=-1;
         feedback=ok ? (device.simulated ? "Demo gespeichert" : "Vom Tablet gelesen") : device.result=="Gesendet" ? "Wert nicht bestaetigt" : device.result;
         feedbackAt=lv_tick_get();
+        if(!ok && !isPage()) { notice=feedback; noticeAt=feedbackAt; }
     }
+    if(!changes.empty() || applying) return;
     if(!queued() || device.pending || inflight>=0 || lv_tick_elaps(touched)<250) return;
     for(int i=0;i<4;i++) {
         if(desired[i]<0) continue;
-        if(!device.workflow || conflict || !changes.empty() ||
+        if(!device.workflow || conflict ||
            (!preparing() && operation()!=(i<2 ? S::Water : S::Steam))) {
             clearQueue();
             feedback="Nicht gesendet";
@@ -91,7 +95,7 @@ void navigate() {
     }
 }
 void open(S page) {
-    if(!preparing() || !changes.empty() || device.pending) return;
+    if(!preparing() || conflict) return;
     waitingTap=false;
     feedback.clear();
     change(page);
@@ -120,7 +124,7 @@ void drawPage() {
         reading=label(screen,"",&lv_font_montserrat_16,muted,LV_ALIGN_TOP_LEFT,12,36);
     } else {
         key(10,6,52,48,LV_SYMBOL_LEFT,[](lv_event_t*){
-            if(!queued() && inflight<0) change(S::Ready);
+            change(S::Ready);
         });
         textAt(title,76,15,color,&lv_font_montserrat_20);
         label(screen,"Vorgabe",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_RIGHT,-12,21);
