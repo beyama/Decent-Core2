@@ -1,55 +1,55 @@
-# Favoriten und Akkubetrieb
+# Favorites and battery experiments
 
-Die Mac-Demo speichert Profil-IDs lokal. Der Core2 speichert seine eigene Auswahl in NVS. Die Store-Synchronisierung und die folgenden Stromsparversuche bleiben Vorschläge. Der aktuelle Stand schaltet im Leerlauf die Hintergrundbeleuchtung ab und im Akkubetrieb nach dem letzten Zeitlimit den Core2 aus.
+**Status: design notes.** The Mac demo stores profile IDs locally. The Core2 stores its own selection in NVS, blanks the backlight when idle and powers off on battery after the final timeout. The [current controls](../README.md#power) are implemented. The synchronization and sleep experiments below are proposals.
 
-## Gemeinsame Einstellungen
+## Shared preferences
 
-[Decaids Key-Value Store](https://github.com/decentespresso/decaid/blob/main/doc/Api.md#key-value-store) liegt beim Decaid-Dienst auf dem Tablet. Ein eigener Namensraum wie `decent-core2` hält die Auswahl unabhängig von `streamline-app/favorite-profiles`. Den bisherigen Streamline-Eintrag weiterhin nur lesen. Die installierte Decaid-Version vor dem ersten Schreiben prüfen.
+[Decaid's key-value store](https://github.com/decentespresso/decaid/blob/main/doc/Api.md#key-value-store) runs on the tablet. A dedicated `decent-core2` namespace would keep local preferences separate from the read-only `streamline-app/favorite-profiles` entry. Check the installed Decaid version before attempting writes.
 
-| Route unter `/api/v1/store/decent-core2` | Verwendung |
+| Route under `/api/v1/store/decent-core2` | Proposed use |
 | --- | --- |
-| GET | Schlüssel auflisten |
-| GET mit `?full=1` | Alle Werte lesen, bei Folgeabfragen mit ETag und If-None-Match unveränderte Daten erkennen |
-| GET /profile-ids | Geordnete Liste stabiler Profilkennungen laden |
-| POST /profile-ids | Auswahl nach ausdrücklicher Änderung speichern |
-| DELETE /profile-ids | Eigene Auswahl zurücksetzen |
+| GET | List keys |
+| GET with `?full=1` | Fetch values and use ETag and If-None-Match on subsequent requests |
+| GET /profile-ids | Load ordered stable profile IDs |
+| POST /profile-ids | Save an explicit selection change |
+| DELETE /profile-ids | Reset the selection |
 
-Weitere mögliche Schlüssel sind `ratios-tenths` mit [15, 20, 25, 30, 80, 140] und `doses-tenths-g` mit [80, 160, 180, 240]. Ein Schlüssel pro Einstellung verhindert, dass eine Änderung der Dosisliste zugleich die Profilwahl eines zweiten Clients überschreibt. Keine Zugangsdaten ablegen. Bei unklarem Schreibergebnis erst nachlesen. Ein Verbindungsfehler darf keine leere Liste hochladen.
+Potential additional keys are `ratios-tenths` with `[15, 20, 25, 30, 80, 140]` and `doses-tenths-g` with `[80, 160, 180, 240]`. Separate keys prevent a dose edit from overwriting another client's profile selection. Keep credentials out of the store. Read back an uncertain write. A connection failure must never upload an empty list.
 
-Optional die Tablet-Auswahl synchronisieren, zuletzt bestätigte Werte lokal behalten und unbekannte IDs überspringen. Ohne gültige Favoriten alle Profile anbieten. Helligkeit und Zeitlimits bleiben gerätespezifisch.
+Make tablet synchronization optional. Cache confirmed values locally, skip unknown IDs and show all profiles if no valid favorites remain. Keep brightness and timeouts device-specific.
 
-## 30 bis 45 Minuten zwischen den Bezügen
+## Pauses of 30 to 45 minutes
 
-Der [Core2 v1.3](https://docs.m5stack.com/en/core/Core2_v1.3) hat nominell 500 mAh. Die Firmware setzt die Helligkeit auf 140, liest Touch alle 8 ms und wartet in der Hauptschleife 4 ms. Der Workflow wird ungefähr alle zwei Sekunden abgefragt. Für den ersten Versuch im Akkubetrieb schlage ich folgende Zeiten vor.
+The [Core2 v1.3](https://docs.m5stack.com/en/core/Core2_v1.3) has a nominal 500 mAh battery. The firmware starts the backlight at 140 before applying preferences, reads touch every 8 ms, delays 4 ms in the main loop and polls the workflow about every two seconds.
 
-| Pause | Verhalten |
+| Idle interval | Proposed experiment |
 | --- | --- |
-| 30 Sekunden | Hintergrundbeleuchtung dimmen, bei Berührung wieder aufhellen |
-| 2 Minuten | Display schlafen legen, WLAN und Maschinenstream verbunden halten. Bei Berührung oder Maschinenaktivität aufhellen und die erste Berührung verbrauchen |
-| 45 Minuten oder Maschine schläft seit 2 Minuten | Bei freigegebenem Tiefschlaf Netzwerk geordnet beenden und Core2 in Deep Sleep schicken. Nur bei Inaktivität und ohne offene Änderungen |
+| 30 seconds | Dim the backlight and restore it on touch |
+| 2 minutes | Blank the display, retain Wi-Fi and machine stream, wake on machine activity or touch and consume the wake tap |
+| 45 minutes or machine asleep for 2 minutes | If enabled, shut down networking and enter deep sleep only when idle with no pending edits |
 
-Während Wiegen, Bezug, Dampf, Wasser, Spülen, Einrichtung oder laufender Übertragung wach bleiben. Eingehende Routinepakete zählen nicht als Bedienung. Am USB-Anschluss den automatischen Tiefschlaf zunächst deaktivieren. Die Power-Taste der Übersicht steuert weiterhin die Espressomaschine.
+Keep the device awake during weighing, shots, steam, water, rinsing, setup and transfers. Exclude routine packets from user activity. Initially disable deep sleep on USB power. The overview power button continues to control the espresso machine.
 
-Für die verbundene Pause WLAN-Modem-Sleep prüfen, dann automatischen Light Sleep bei passender Build-Konfiguration testen. Den Leerlauf der Hauptschleife verlängern und unnötige Neuzeichnungen vermeiden. Das Abfrageintervall des Workflows muss zur Sperre nach sechs Sekunden passen. Im [Deep Sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/sleep_modes.html) entfällt die Verbindung. Wer einen an der Maschine gestarteten Bezug immer automatisch sehen will, sollte den Tiefschlaf erst bei schlafender Maschine aktivieren.
+Test Wi-Fi modem sleep first, then automatic light sleep with suitable build settings. Try longer idle delays and fewer redraws. Keep workflow polling compatible with the six-second editing lockout. [Deep sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/sleep_modes.html) drops the connection. To catch every shot started on the machine, defer deep sleep until the machine sleeps.
 
-### Aufwecken und Messung
+## Wake and measurement plan
 
-M5Unified 0.3.2 ordnet dem Core2 GPIO 39 zu, den Interrupt des FT6336U. In der lokal eingebundenen Datei `src/utility/Power_Class.inl` setzt `deepSleep` den Weckpegel auf Low. Erst nach Loslassen und inaktiver Interruptleitung schlafen. Für die ersten Versuche `M5.Power.deepSleep(60ULL * 1000000, true)` mit Timer als Rückfall verwenden. Nach erfolgreicher Prüfung reicht `M5.Power.deepSleep()`. Null als Zeitargument verhindert in dieser Version den Schlaf. Nach dem Aufwachen WLAN und Decaid neu verbinden, den Wecktipp abfangen und das Rezept frisch laden. Keine Befehle wiederholen.
+M5Unified 0.3.2 maps Core2 GPIO 39 to the FT6336U interrupt. In `src/utility/Power_Class.inl`, `deepSleep` uses a low wake level. Wait for touch release and an inactive interrupt line. Start with `M5.Power.deepSleep(60ULL * 1000000, true)` for a fallback timer. Once verified, try `M5.Power.deepSleep()`. Passing zero for the time prevents sleep in this version. On wake, reconnect Wi-Fi and Decaid, consume the wake tap and reload the recipe without resending commands.
 
-1. Strom am Akku für hell, gedimmt, Display aus mit WLAN und Tiefschlaf getrennt messen. USB-Ladestrom verfälscht das Ergebnis. Pro Zustand auch Funkspitzen über mehrere Minuten integrieren.
-2. Je zehnmal per Touch und Timer wecken. Weckursache, Zeit bis zur aktuellen Übersicht, Fehlweckungen und unbeabsichtigte Bedienaktionen protokollieren.
-3. Eine 45-Minuten-Sitzung mit drei Bezügen wiederholen. Prüfen, ob die Kurve aus dem verbundenen Ruhezustand sofort erscheint. Verbrauch in mAh aus mittlerem Strom mal Stunden je Zustand summieren.
-4. Als Rechenbeispiel spart jede Reduktion um 50 mA während 40 Minuten Pause rund 33 mAh. Die reale Laufzeit hängt von nutzbarer Akkukapazität und gemessenem Gesamtstrom der Platine ab.
+1. Measure battery current with the display bright, dimmed, off with Wi-Fi active, and in deep sleep. USB charging skews the reading. Integrate radio peaks over several minutes per state.
+2. Test ten touch wakes and ten timer wakes. Record wake cause, time to a current overview, spurious wakes and accidental actions.
+3. Repeat a 45-minute session with three shots. Check that the graph appears immediately from connected idle. Sum average current times hours for each state to estimate mAh.
+4. Saving 50 mA for 40 minutes saves about 33 mAh. Actual runtime depends on usable battery capacity and total board current.
 
-### Reicht der Akku für eine Woche?
+## Could one charge last a week?
 
-Beispiel für **eine 45-minütige Sitzung pro Tag** mit insgesamt fünf Minuten aktivem Display bei angenommenen 150 mA und 40 Minuten mit verbundenem WLAN bei angenommenen 40 mA. Zusammen sind das 39,2 mAh pro Tag. Die übrigen 23 Stunden und 15 Minuten bestimmen, ob eine Woche erreichbar ist. Bei 500 mAh Nennkapazität darf der Ruhestrom höchstens 1,39 mA betragen. Mit 20 % Reserve bleiben 400 mAh und höchstens 0,77 mA.
+Assume one 45-minute session daily, with five minutes at 150 mA and 40 minutes of connected idle at 40 mA. That uses 39.2 mAh per day. For the remaining 23 hours and 15 minutes, a seven-day budget allows about 1.39 mA at 500 mAh or 0.77 mA with a 20% reserve.
 
-Ein Anwender berichtet für einen älteren Core2 von [2,6 mA mit Touch und Timer im Deep Sleep](https://forum.m5stack.com/topic/2505/light-deep-sleep-example/17) und [0,263 mA bei abgeschaltetem System mit AXP und RTC](https://forum.m5stack.com/topic/2505/light-deep-sleep-example/3). Das sind Vergleichswerte für die Rechnung. Am Core2 v1.3 mit der aktuellen Firmware stehen die Messungen noch aus.
+A user of an older Core2 reported [2.6 mA in deep sleep with touch and timer](https://forum.m5stack.com/topic/2505/light-deep-sleep-example/17) and [0.263 mA powered off with AXP and RTC](https://forum.m5stack.com/topic/2505/light-deep-sleep-example/3). These are illustrative inputs. Measurements on the v1.3 with this firmware are still pending.
 
-| Zustand nach der Sitzung | Ruheverbrauch pro Tag | Tage mit 400 mAh | Tage mit 500 mAh |
+| After the session | Daily idle use | Days at 400 mAh | Days at 500 mAh |
 | --- | ---: | ---: | ---: |
-| Deep Sleep mit Touch und Timer bei 2,6 mA | 60,5 mAh | 4,0 | 5,0 |
-| Abschalten mit RTC bei 0,263 mA | 6,1 mAh | 8,8 | 11,0 |
+| Deep sleep with touch and timer at 2.6 mA | 60.5 mAh | 4.0 | 5.0 |
+| Power off with RTC at 0.263 mA | 6.1 mAh | 8.8 | 11.0 |
 
-Für das Wochenziel die Verbindung während der Sitzung halten und beim Einschlafen der Maschine den Core2 abschalten. Zum nächsten Start die seitliche Power-Taste oder einen RTC-Wecker vorsehen. Wer per Touch starten will, kann eine kurze Tiefschlafphase vor dem Abschalten testen. Für die Messung die gesamte Zeit bis zum Abschalten erfassen. Ein nach jedem Bezug neu gestarteter 45-Minuten-Timer verlängert die verbundene Zeit über das Rechenbeispiel hinaus.
+For a week-long target, try keeping the connection during the session and powering off when the machine sleeps. Wake via the side button or RTC. For touch wake, try a short deep sleep before power-off. Measure the entire interval until shutdown. Restarting a 45-minute timer after every shot extends connected time beyond the example.

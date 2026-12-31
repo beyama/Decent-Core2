@@ -6,6 +6,9 @@
 #include <mutex>
 #include <chrono>
 #include <cmath>
+#include <csignal>
+#include <fstream>
+#include "session.h"
 
 @interface KitchenSession : NSObject <NSURLSessionTaskDelegate>
 @end
@@ -43,12 +46,13 @@ id parse(NSData *bytes) {
     return [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
 }
 double measure(id v) { return [v isKindOfClass:NSNumber.class] ? [v doubleValue] : NAN; }
+#include "session.inc"
 void machine(NSDictionary *frame, bool streamed = false) {
     NSDictionary *state = object(frame[@"state"]);
     NSString *name = string(state[@"state"] ?: frame[@"state"]);
     if (!name.length) return;
-    if (streamed) {streamAt = Clock::now(); ++data.frames;}
-    if (!streamed && Clock::now()-streamAt < std::chrono::seconds(2)) return;
+    if (streamed) {streamAt = nowAtInput(); ++data.frames;}
+    if (!streamed && nowAtInput()-streamAt < std::chrono::seconds(2)) return;
     data.state = name.UTF8String;
     data.substate = string(state[@"substate"] ?: frame[@"substate"]).UTF8String;
     data.pressure = measure(frame[@"pressure"]);
@@ -56,7 +60,7 @@ void machine(NSDictionary *frame, bool streamed = false) {
     data.temperature = measure(frame[@"groupTemperature"]);
     data.steamTemperature=measure(frame[@"steamTemperature"]);
     data.mixTarget=measure(frame[@"targetMixTemperature"]);
-    machineAt = Clock::now();
+    machineAt = nowAtInput();
 }
 bool verifyPoll=false;
 void parseWorkflow(NSDictionary *frame,Snapshot& data) {
@@ -81,7 +85,7 @@ void parseWorkflow(NSDictionary *frame,Snapshot& data) {
 }
 void workflow(NSDictionary *frame) {
     parseWorkflow(frame,data);
-    workflowAt = Clock::now();
+    workflowAt = nowAtInput();
 }
 void later(int seconds, dispatch_block_t callback) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),worker,callback);
@@ -134,7 +138,7 @@ void hostStatus() {
     later(5,^{hostStatus();});
 }
 void poll(bool state) {
-    auto requested = Clock::now();
+    auto requested = nowAtInput();
     NSString *path = state ? @"machine/state" : @"workflow";
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://%@/api/v1/%@",authority,path]];
     [[session dataTaskWithURL:url completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){
@@ -143,13 +147,14 @@ void poll(bool state) {
         {
             std::lock_guard lock(guard);
             if (state) {
-                if (code == 200) machine(frame);
+                if (code == 200) { captureMachine(@"state",frame); machine(frame); }
                 data.error = error ? "Keine Antwort von Decaid" : code == 500 &&
                     [[frame description] containsString:@"machine not connected"] ? "Getrennt" :
                     code != 200 ? "HTTP "+std::to_string(code) : "Keine Daten";
             } else if (code == 200 && !data.pending && requested >= workflowAt) {
                 Snapshot actual;
                 parseWorkflow(frame,actual);
+                if(actual.workflow) captureWorkflow(frame);
                 if(actual.workflow && (!verifyPoll || verified(actual,data))) workflow(frame);
                 verifyPoll=false;
             }
@@ -225,11 +230,23 @@ void acknowledge(WorkflowChange change,NSDictionary *frame,int remaining) {
         }] resume];
     });
 }
+void scaleFrame(NSDictionary *frame) {
+    if ([string(frame[@"status"]) isEqualToString:@"disconnected"]) data.scaleStatus(false);
+    else if ([string(frame[@"status"]) isEqualToString:@"connected"]) data.scaleStatus(true);
+    else if ([frame[@"weight"] isKindOfClass:NSNumber.class]) {
+        data.scaleSample(number(frame[@"weight"]));
+        scaleAt=nowAtInput();
+    }
+}
 void stream(bool scale);
 void receive(NSURLSessionWebSocketTask *socket, bool scale) {
     [socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *msg,NSError *error){
         if (error || !msg) {
-            if (scale) { std::lock_guard lock(guard); data.scaleStatus(false); }
+            if (scale) {
+                std::lock_guard lock(guard);
+                captureEvent(@"scale",@{@"status":@"disconnected"});
+                data.scaleStatus(false);
+            }
             [socket cancel];
             later(3,^{stream(scale);});
             return;
@@ -239,12 +256,17 @@ void receive(NSURLSessionWebSocketTask *socket, bool scale) {
         NSDictionary *frame = object(parse(bytes));
         {
             std::lock_guard lock(guard);
-            if (!scale) machine(frame,true);
-            else if ([string(frame[@"status"]) isEqualToString:@"disconnected"]) { data.scaleStatus(false); }
-            else if ([string(frame[@"status"]) isEqualToString:@"connected"]) data.scaleStatus(true);
-            else if ([frame[@"weight"] isKindOfClass:NSNumber.class]) {
-                data.scaleSample(number(frame[@"weight"]));
-                scaleAt = Clock::now();
+            if (!scale) {
+                captureMachine(@"machine",frame);
+                machine(frame,true);
+            } else {
+                if(recording) {
+                    NSMutableDictionary *fields=[NSMutableDictionary dictionary];
+                    for(NSString *key in @[@"timestamp",@"status",@"weight",@"weightFlow"])
+                        fields[key]=frame[key];
+                    captureEvent(@"scale",fields);
+                }
+                scaleFrame(frame);
             }
         }
         receive(socket,scale);
@@ -277,16 +299,22 @@ bool connect(const char *host) {
         config.connectionProxyDictionary = @{};
         session = [NSURLSession sessionWithConfiguration:config delegate:[KitchenSession new] delegateQueue:nil];
         worker = dispatch_queue_create("kitchen.decaid",DISPATCH_QUEUE_SERIAL);
-        dispatch_async(worker,^{poll(true); poll(false); favorites(); profiles(); stream(true); stream(false); hostStatus();});
+        bool passive=recording!=nullptr;
+        dispatch_async(worker,^{
+            poll(true); poll(false); stream(true); stream(false);
+            if(!passive) { favorites(); profiles(); hostStatus(); }
+        });
         return true;
     }
 }
+#include "session_api.inc"
 void send(Action action, int index, int dose, int target, int setting) {
+    if(replaying || recording) return;
     @autoreleasepool {
         std::lock_guard lock(guard);
         if (data.pending) return;
         data.result = "Nicht gesendet";
-        auto now = Clock::now();
+        auto now = nowAtInput();
         if (now-machineAt > std::chrono::seconds(3)) return;
         bool idle = data.state=="idle";
         NSString *path = nil;
@@ -375,12 +403,13 @@ void send(Action action, int index, int dose, int target, int setting) {
     }
 }
 void auditShot(bool start) {
+    if(replaying || recording) return;
     @autoreleasepool {
         std::lock_guard lock(guard);
         if (start) {
             ++shotGeneration;
             beforeShot=nil;
-            shotHash=data.workflow && !data.pending && Clock::now()-workflowAt<std::chrono::seconds(6) ? data.hash : "";
+            shotHash=data.workflow && !data.pending && nowAtInput()-workflowAt<std::chrono::seconds(6) ? data.hash : "";
             shotDose=data.dose;
             shotTarget=data.target;
             data.matched=false;
@@ -392,7 +421,7 @@ void auditShot(bool start) {
 }
 Snapshot read() {
     std::lock_guard lock(guard);
-    auto now = Clock::now();
+    auto now = nowAtInput();
     Snapshot s = data;
     if (now-machineAt > std::chrono::seconds(5)) s.state.clear();
     if (now-streamAt > std::chrono::seconds(1)) {

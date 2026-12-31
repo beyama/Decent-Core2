@@ -1,77 +1,106 @@
 # Decent Core2
 
-Touch-Oberfläche für den M5Stack Core2 v1.3 und macOS mit LVGL 9.3.0. Core2 und Mac verwenden dieselben Ansichten. Beide können die Maschine über Decaid bedienen oder die Abläufe ohne Maschine simulieren.
+A touch interface for Decent espresso machines on the M5Stack Core2 v1.3, with a macOS simulator. The Core2 talks to [Decaid](https://github.com/decentespresso/decaid) on your tablet over Wi-Fi. Both platforms share a 320 × 240 interface built with LVGL 9.3.0. The current controls are in German.
 
-## Schnellstart auf dem Mac
+[Try the demo](#try-the-demo) · [Record and replay shots](#record-and-replay-shots) · [Install firmware](#install-firmware) · [Connect to Decaid](#connect-to-decaid) · [Development](#development)
 
-Die Demo läuft ohne Tablet, Espressomaschine oder USB-Verbindung. Nach der Installation der Xcode Command Line Tools und von Homebrew genügen im Projektverzeichnis diese Befehle.
+## Try the demo
+
+On a Mac with Xcode Command Line Tools and Homebrew, run these commands from the repository root.
 
 ```sh
 brew install cmake sdl2
 ./dev demo
 ```
 
-Der erste Start lädt LVGL und baut den Simulator. Jeder Start führt die Tests aus. Mit Esc schließt du das Fenster. Nach Codeänderungen die Demo neu starten.
+The first build downloads LVGL. Each launch builds the simulator and runs the tests. The demo works without a tablet, machine or USB cable. Press Esc to close the window and restart after code changes.
 
-- [Bedienung der Demo](#demo-ausprobieren)
-- [Firmware installieren](#auf-den-core2-spielen)
-- [Entwicklungsablauf](AGENTS.md)
+1. Tap **Aufwecken** to wake the simulated machine. During the three-second warm-up you can change the profile, dose and target.
+2. Double-tap **Bohnen** to tare and weigh automatically. Wait for zero, then let the demo simulate 16 g and lift the cup after five seconds. To try it yourself, press **B** after zero, wait for **Stabil**, then press **C**. The dose is accepted on lift-off.
+3. Tap **Stopp**, choose a ratio or switch to **Gramm** for a fixed yield. Confirm at the bottom.
+4. Once warm, press **B** on the overview to simulate a shot. Tap **Zur Auswahl** after the shot. Swipe up from the small bottom handle to reopen the last graph in this session.
 
-## WLAN und Decaid am Core2
-
-Beim ersten Start sucht der Core2 nach WLANs. Die Pfeile blättern durch die Liste. Oben in der Mitte steht die Tablet-Adresse. Antippen, um eine private IPv4-Adresse einzugeben. Port 8080 ist fest eingestellt. Beim Build dient die IP aus der lokalen Datei `.pio/tablet` als Vorgabe, sofern vorhanden.
-
-Das gewünschte 2,4-GHz-Netz antippen. Das Passwort auf dem Display eingeben und **OK** antippen. **ABC** wechselt die Großschreibung, **123** öffnet Zahlen und Sonderzeichen, **#+=** zeigt weitere Zeichen. Unterstützt werden 8 bis 63 druckbare ASCII-Zeichen sowie offene Netze. Das letzte Zeichen bleibt eine Sekunde sichtbar. Ein Tipp auf das Passwortfeld oder das Auge zeigt die Eingabe im Klartext. Ein weiterer Tipp oder 15 Sekunden ohne Eingabe blenden sie wieder aus. Lange Eingaben lassen sich horizontal verschieben. Erst nach erfolgreicher Anmeldung ersetzt der Core2 die gespeicherte Verbindung und startet neu. Netzwerkname, Passwort und geänderte Tablet-IP liegen im lokalen NVS des ESP32 ohne zusätzliche Verschlüsselung. Die Verbindung zu Decaid verwendet HTTP und WebSocket im lokalen Netz.
-
-Bei Verbindungsverlust versucht der Core2 es automatisch erneut. **Die mittlere Sensorfläche unter dem Display für 1,2 Sekunden halten**, um zur Einrichtung zurückzukehren. Dort lassen sich Netz und Tablet-IP ändern. **Live starten** verwendet das gespeicherte WLAN. **Demo** startet die Simulation bis zum nächsten Neustart. Der Wechsel zwischen den Betriebsarten startet nur den Core2 neu.
-
-**Live-Bedienaktionen werden direkt gesendet.** Aufwecken, Schlafmodus, Tara, Profil, Dosis, Stoppgewicht sowie Wasser-, Dampf- und Spülvorgaben laufen über Decaid. Bezug, Heißwasser, Spülen und Dampf an der Maschine starten und stoppen. Die Sensorflächen simulieren nur im Demo-Modus einen Bezug. Die Profilauswahl hält nur Kennungen und Anzeigetexte im Arbeitsspeicher. Ein gewähltes Profil wird für den Workflow einzeln abgerufen und danach verworfen.
-
-Ohne lokale Auswahl übernimmt die Profilseite automatisch die ersten drei Streamline-Favoriten und zeigt die Originalnamen an. Änderungen am Tablet erscheinen nach der nächsten Abfrage (etwa alle 15 Sekunden). Bei fehlenden Favoriten folgt die Liste der Reihenfolge von Decaid.
-
-Wenn der Workflow länger als sechs Sekunden ausbleibt, zeigt die Übersicht das zuletzt bestätigte Rezept mit dem Hinweis **Letzte Werte / aktualisiere ...**. Die Bearbeitung ist dann bis zur nächsten gültigen Antwort gesperrt.
-
-## Demo ausprobieren
-
-Auf **Aufwecken** tippen. Während der drei Sekunden Aufheizzeit lassen sich Profil, Bohnen und Stoppziel bearbeiten. Ein einfacher Tipp auf **Bohnen** öffnet nach einer kurzen Wartezeit die Waage mit manueller Eingabe. Zwei schnelle Tipps werden direkt auf der Bohnenkarte erkannt. Ein Doppeltipp auf **Bohnen** oder auf die Gewichtsanzeige der offenen Waage startet das automatische Wiegen mit Tara. Der zweite Kontakt muss auf dem Core2 und in der Mac-Demo binnen 450 ms nach dem ersten Loslassen beginnen. Nach Tara wartet die Automatik auf den Nullpunkt. Vor der ersten stabilen Dosis setzen Messpausen die Stabilitätsprüfung zurück. Das Gesamtzeitlimit beträgt 90 Sekunden. Die Demo simuliert 16 g Bohnen und nach fünf Sekunden das Abheben. Um es selbst zu testen, auf den Nullpunkt warten, **B** für 18 g drücken und bei „Stabil“ mit **C** den Becher abheben. Erst dann wird die Dosis übernommen.
-
-| Mac | Core2 unter dem Display | Auf der Übersicht nach dem Aufheizen | In der Waage |
+| Mac | Core2 sensor below the display | Warm overview | Scale |
 | --- | --- | --- | --- |
-| A | links | Heißwasser | 16 g |
-| B | Mitte | Espresso mit Kurve | 18 g |
-| C | rechts | Dampf | Behälter abheben |
+| A | Left | Hot water | 16 g |
+| B | Center | Espresso with graph | 18 g |
+| C | Right | Steam | Lift cup |
 
-In der Wasser-, Spül- oder Dampfansicht startet jede der drei Tasten die gewählte Funktion. Während des Betriebs beendet jede Taste die Simulation.
+In the water, rinse or steam view, any of these buttons starts the selected simulation. During dispensing, any button stops it. These shortcuts apply only in demo mode.
 
-### Bedienung auf dem Core2 und in der Mac-Demo
+## Record and replay shots
 
-Auf der Übersicht oder bei schlafender Maschine ganz oben an der Statusleiste nach unten ziehen. Die Maschine bleibt dabei im Schlafmodus. Der Punkt neben **Waage** ist grün bei aktuellen Messdaten, gelb bei verbundener Waage ohne frisches Gewicht und rot ohne bestätigte Verbindung. Bei ausbleibenden Messwerten prüft der Core2 zusätzlich `GET /api/v1/scale/info` und erneuert bei Bedarf den Waagenstream. Diese Statusprüfung löst kein Tara aus. Über die halbe Höhe gezogen öffnet sich das **Kontrollzentrum** beim Loslassen. Nach oben schieben oder den Pfeil antippen, um es zu schließen. Die Kachel **Helligkeit** zeigt den aktuellen Wert und öffnet eine eigene Seite. Mit den Pfeilen lässt sich die Helligkeit zwischen 10 und 100 % in Zehnerschritten einstellen. Der Core2 startet beim ersten Mal mit 60 %. Er speichert Helligkeit, Zeiten und lokale Profilfavoriten in NVS. Demo und Live haben getrennte Favoritenlisten.
+Use this workflow to investigate a graph that restarts or loses a trace. **Recording is read-only.** On the same network as the tablet, run `./dev record TABLET_IP`. Both `record` and `live` accept an optional port. They look for the tablet address in the command argument, then `DECAID_HOST`, then `.pio/tablet`.
 
-- **Wasser** bleibt auf der Übersicht. Bei aktiver Maschine stehen **Dampf** und **Spuelen** im Kontrollzentrum. Die Spüldauer lässt sich in Sekundenschritten von 1 bis 60 Sekunden einstellen. Änderungen werden nach 250 ms Ruhe an Decaid gesendet. Die App ändert nur [`rinseData.duration`](https://github.com/decentespresso/decaid/blob/main/lib/src/models/data/workflow.dart). Die Einstellung startet keine Spülung. Fehlt der Wert in Decaid, bleibt die Eingabe gesperrt.
-- **Kontrollzentrum → Erweitert → Energie** legt die Zeiten seit der letzten Bedienung fest. Die Vorgaben sind 30 Sekunden bis zum Dimmen, 2 Minuten bis zum schwarzen Display und 45 Minuten bis zum Abschalten des M5. Die Pfeile halten diese Reihenfolge ein. Die Uhr läuft auf der inaktiven Übersicht, nach dem Bezug und bei schlafender Maschine. Bei schwarzem Display weckt der erste Tipp nur das Display. Schläft die Maschine, öffnet ein Wisch vom oberen Rand in einem Zug das Kontrollzentrum. Der Core2 schaltet bei USB-Versorgung nur die Hintergrundbeleuchtung aus. Im Akkubetrieb schaltet er sich nach Ablauf der dritten Frist komplett ab. Die seitliche Taste startet ihn wieder. In der Mac-Demo simuliert **P** diese Taste. Das Fenster bleibt offen und zeigt den Zustand im Titel. Die Simulation behält den Sitzungszustand und sendet keine Maschinenbefehle.
-- **Stopp** zeigt die Ratio mittig und das Zielgewicht klein darunter. Bei festem Grammziel wird die Ratio aus Ziel und Dosis berechnet und auf eine Nachkommastelle gerundet. Die Mac-Demo speichert Helligkeit und Zeiten in `.pio/kitchen-mac/demo-settings.txt`.
-- **Profilfavoriten** öffnet die verfügbaren Profile, in der Demo sechs Beispiele. Mit den Pfeilen blättern und Profile durch Antippen markieren. Die Profilauswahl zeigt dann zuerst nur die markierten Einträge in der Reihenfolge der Auswahl. Oben auf **Favoriten** oder **Alle** tippen, um zu wechseln. Ohne Markierung erscheinen alle Profile. Auf dem Mac liegen die IDs in `.pio/kitchen-mac/demo-favorites.txt`.
-- **Bohnen → Manuell** bietet 8, 16, 18 und 24 g. Ein Tipp auf ± ändert die Dosis um 0,1 g, Halten wiederholt Schritte von 0,5 g. Die Zahl öffnet den Ziffernblock.
-- **Stopp** öffnet immer zuerst die Ratio-Auswahl. Über **Gramm** lässt sich weiterhin ein festes Ziel einstellen. Die Ratio-Auswahl bietet die Faktoren 1,5 / 2 / 2,5 / 3 / 8 / 14. Bei 16 g ergeben sich 24 / 32 / 40 / 48 / 128 / 224 g. ± bleibt zur Feinjustierung verfügbar. Erst die untere Taste bestätigt das Ziel.
-- Nach dem ersten Espresso auf **Zur Auswahl** tippen. Vom kleinen Griff unten in der Mitte nach oben wischen, um die letzte Kurve der Sitzung wieder zu öffnen.
+1. Wait for the first machine state in the terminal. Capture a few seconds of idle time.
+2. Start and stop one or more shots at the machine. Note when a problem appears and which traces are affected on the Core2.
+3. Wait a few seconds after the machine returns to idle. Press Ctrl+C. Check the machine frame count and use the printed path in place of `FILE` below.
 
-[Entwurf für Speicherung und Akkubetrieb](sim/konzept.md)
+| Command | What to look for |
+| --- | --- |
+| `./dev replay FILE` | Watch the shared graph offline. Space pauses or resumes, Right steps 200 ms, 1/2/4 select speed and Esc closes the window. |
+| `./dev replay-test FILE` | Inspect page transitions without a window. The counters `shots`, `finished` and `offline` count entries into those views. Compare them with what you observed. |
+| `./dev replay-test FILE 12500` | Inspect the graph 12.5 seconds after **recording start**. Copy `.pio/kitchen-mac/fixture-replay-12500.bmp` before rerunning at the same time. |
 
-## Auf den Core2 spielen
+A successful replay means the file could be played. A trace can still disappear without a page transition. Replay uses a virtual clock based on when the Mac received each event. A network interruption specific to the Core2 may be absent. Replay covers the Mac client and shared graph. It does not simulate touches, profile selection, shot log verification or device hardware.
 
-PlatformIO Core installieren. Das CLI bevorzugt `~/.platformio/penv/bin/pio` und akzeptiert einen eigenen Pfad über `PIO`. Für `./dev status` wird pyserial in der Python-Umgebung von PlatformIO benötigt.
+Recordings stay under `.pio/recordings/`. Each JSONL row contains elapsed `ms`, event `kind` and `data`. The recorder reads machine and scale snapshots, polls machine state and workflow via GET, and keeps selected measurements, available source timestamps, state, dose and target. It replaces the profile title with `Replay`. Keep real captures private. Use [synthetic examples](sim/replay_test.py) for permanent tests.
 
-- `./dev build` baut die Firmware.
-- `./dev flash` ersetzt das Programm auf dem angeschlossenen Core2. Bei mehreren USB-Geräten den Port angeben, etwa `./dev flash /dev/cu.usbserial-XYZ`.
-- `./dev status` fragt Betriebsart und Touch-Status über USB ab. Die Zeile `SCALE` unterscheidet den Verbindungsstatus und die Aktualität der Messwerte. Die Zeile `LINK` nennt das Alter der letzten Maschinendaten in ms, erfolgreiche und fehlgeschlagene Ersatzabfragen seit dem Start, WLAN-Signalstärke und Spüldauer. Bei fehlendem Maschinenstream prüft der Core2 den Status getrennt von Workflow und Bezugsprotokoll. Die erste Verbindung erhält bis zu zwölf Sekunden Zeit. Im laufenden Betrieb gilt weiter die Fünf-Sekunden-Grenze für die Anzeige und eine Drei-Sekunden-Grenze für Befehle.
-- `./dev fast` installiert optional esptool in einer lokalen Python-Umgebung. Nach einem vollständigen Upload kann `./dev flash` geänderte Blöcke übertragen. Nach einem Gerätewechsel am selben Port `./dev flash --full` verwenden.
+## Install firmware
 
-## Weitere Modi
+Install PlatformIO Core. The CLI prefers `~/.platformio/penv/bin/pio`. Set `PIO` to override it. The status command needs pyserial in the PlatformIO Python environment.
 
-Mit `./dev offline` frühere Entwürfe vergleichen. Mit `./dev live TABLET_IP` die echte Maschine vom Mac bedienen. **Bedienaktionen werden sofort gesendet.** Die Adresse kann auch in `.pio/tablet` oder DECAID_HOST stehen.
+- `./dev build` builds the Core2 firmware.
+- `./dev flash` replaces the program over USB. With multiple boards, specify the port, for example `./dev flash /dev/cu.usbserial-XYZ`.
+- `./dev status` checks the mode, serial response and touch support. USB can reset the board.
+- `./dev fast` optionally installs esptool in a local environment. After a full upload, subsequent flashes can transfer changed blocks. Use `./dev flash --full` after swapping boards on the same port.
 
-[Mac-Bedienung und Decaid](sim/README.md) · [Entwicklungsablauf](AGENTS.md) · `./dev help`
+## Connect to Decaid
 
-## Lizenz
+**Live controls send commands immediately.** Wake, sleep, tare, profile, dose, yield, water, steam and rinse settings go to Decaid. Start and stop espresso, hot water, steam and rinsing at the machine. Use a trusted network. Decaid uses local HTTP and WebSocket connections.
 
-Der Projektcode steht unter der [MIT-Lizenz](LICENSE). Für die eingebundenen Bibliotheken gelten deren jeweilige Lizenzen.
+1. On first boot the Core2 scans for 2.4 GHz networks. Use the arrows to page through them. Tap the tablet address at the top center to enter a private IPv4 address. The firmware uses port 8080 and takes its build-time default from `.pio/tablet` when present.
+2. Select a network, enter the password and tap **OK**. **ABC** changes case, **123** shows digits and symbols, and **#+=** shows more symbols. Open networks and passwords of 8–63 printable ASCII characters are supported.
+3. The last character remains visible for one second. Tap the password field or eye to reveal the entry. Tap again or wait 15 seconds without input to hide it. Scroll long entries horizontally.
+4. After a successful connection the Core2 replaces the saved Wi-Fi details and restarts. The network name, password and changed tablet address are stored in ESP32 NVS without additional encryption.
+
+The Core2 retries lost connections. Hold the center sensor below the display for 1.2 seconds to reopen setup. **Live starten** uses saved Wi-Fi. **Demo** simulates the machine until the next restart. Switching modes restarts only the Core2.
+
+### Connection diagnostics
+
+`./dev status` reports scale connectivity and sample age separately in `SCALE`. The `LINK` line includes machine data age in milliseconds, successful and failed fallback polls since boot, signal strength and rinse duration. The Core2 polls machine state separately from workflow and shot history when the stream stalls. Initial connection can take up to 12 seconds. During operation, machine data expires after five seconds for display and three seconds for commands.
+
+After six seconds without a valid workflow, the overview keeps the last confirmed recipe and displays **Letzte Werte / aktualisiere ...**. Editing stays locked until a valid response arrives.
+
+## Core2 and Mac demo controls
+
+### Dose and yield
+
+- Tap **Bohnen** once to open the scale after a short delay. Double-tap that card or the open scale reading for automatic weighing. The second touch must begin within 450 ms of the first release. After tare the scale must reach zero. Before the first stable dose, a sample gap restarts stability detection. The overall timeout is 90 seconds.
+- **Bohnen → Manuell** offers 8, 16, 18 and 24 g. Tap ± for 0.1 g steps, hold for repeated 0.5 g steps, or tap the number for a keypad.
+- **Stopp** shows the ratio above the target weight. For a fixed yield, the displayed ratio is calculated from yield and dose and rounded to one decimal place. The editor opens on ratios. At 16 g the presets 1.5, 2, 2.5, 3, 8 and 14 give 24, 32, 40, 48, 128 and 224 g. Use ± for fine adjustment or **Gramm** for a fixed weight. Only the bottom button confirms the target.
+
+### Control center
+
+On the overview or while the machine sleeps, drag down from the status bar past halfway and release. This leaves a sleeping machine asleep. Swipe up or tap the arrow to close.
+
+- **Waage** shows green for fresh data, yellow for a connected scale without fresh readings and red for an unconfirmed connection. If readings stop, the Core2 checks `GET /api/v1/scale/info` and renews the stream as needed. This check never tares the scale.
+- **Wasser** stays on the overview. **Dampf** and **Spuelen** appear in the control center while the machine is awake. Rinse duration ranges from 1 to 60 seconds in one-second steps. After 250 ms without changes the client updates only [`rinseData.duration`](https://github.com/decentespresso/decaid/blob/main/lib/src/models/data/workflow.dart). Editing is disabled if the field is missing. Changing the setting does not start a rinse.
+- **Profilfavoriten** lists available profiles, including six examples in the demo. Page with the arrows and tap to mark profiles. The picker shows marked profiles in selection order. Switch with **Favoriten** or **Alle**. With no local selection, all profiles appear with the first three Streamline favorites first, refreshed about every 15 seconds. Remaining profiles follow Decaid order. The client keeps IDs and titles in memory and fetches the selected profile individually for the workflow.
+- **Helligkeit** adjusts brightness from 10 to 100% in steps of ten. The Core2 starts at 60%. It saves brightness, timeouts and separate demo and live favorites in NVS. On Mac, settings and profile IDs live in `.pio/kitchen-mac/demo-settings.txt` and `demo-favorites.txt`.
+
+### Power
+
+**Erweitert → Energie** sets the idle intervals. Defaults are 30 seconds to dim, two minutes to blank the display and 45 minutes to power off. The arrows keep them in order. The timer runs on the idle overview, after a shot and while the machine sleeps. The first tap wakes a blank display. When the machine sleeps, one swipe from the top can open the control center.
+
+USB power keeps the Core2 running with its backlight off. On battery, the final timeout powers down the board. Restart with the side button. In the Mac demo, **P** simulates that button. The window title shows the power state. The demo keeps session state and sends no machine commands. See the [power and storage experiments](sim/konzept.md) for proposed changes.
+
+## Development
+
+- `./dev test` runs the headless simulator tests. `./dev check` also exercises the Mac client against a loopback server, builds firmware and tests the Core2 protocol.
+- `./dev offline` opens earlier designs. `./dev live TABLET_IP` opens the [Mac client](sim/README.md#live-control) with direct machine controls.
+- See [AGENTS.md](AGENTS.md) for the development workflow and `./dev help` for all commands. Write contributions and issues in English.
+
+## License
+
+The project uses the [MIT License](LICENSE). Dependencies retain their respective licenses.

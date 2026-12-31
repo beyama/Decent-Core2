@@ -7,7 +7,7 @@ app=core2-demo
 if [ "${1:-}" = "--test" ]; then app=test; shift; fi
 if [ "${1:-}" = "--offline" ]; then app=kitchen; shift; fi
 if [ "${1:-}" = "--live" ]; then
-    live="${2:?Tablet-IP fehlt}"
+    live="${2:?Missing tablet IP}"
     shift 2
 fi
 cmake -S . -B "$build" "$@"

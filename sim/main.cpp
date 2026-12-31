@@ -6,6 +6,8 @@
 #include <cstring>
 #include "ui.h"
 #include "decaid.h"
+#include "session.h"
+#include <algorithm>
 #ifdef CORE2_DEMO
 #include "demo.h"
 #include "setup.h"
@@ -606,6 +608,55 @@ int test(bool save) {
 #endif
 }
 
+#ifndef CORE2_DEMO
+namespace {
+uint32_t position=0;
+void playTo(uint32_t limit) {
+    while(position<limit) {
+        auto step=std::min(20u,limit-position);
+        position+=step;
+        decaid::replayUntil(position);
+        advance(step);
+    }
+}
+int replayTest(const char *at) {
+    init();
+    ui::startLive();
+    if(at) {
+        char *end=nullptr;
+        auto ms=std::strtoul(at,&end,10);
+        if(end==at || *end || ms>decaid::replayDuration()) {
+            std::fprintf(stderr,"Time outside the recording (0 to %u ms)\n",decaid::replayDuration());
+            return 1;
+        }
+        playTo(uint32_t(ms));
+        auto file="fixture-replay-"+std::to_string(ms)+".bmp";
+        capture(file.c_str());
+        printf("%s\n",file.c_str());
+        return 0;
+    }
+    unsigned shots=0,finished=0,offline=0;
+    int previous=-1;
+    for(;;) {
+        int page=int(ui::state());
+        if(previous!=page) {
+            previous=page;
+            if(ui::state()==ui::State::Shot) ++shots;
+            if(ui::state()==ui::State::Done) ++finished;
+            if(ui::state()==ui::State::Offline) ++offline;
+            auto s=decaid::read();
+            printf("%u ms page=%d state=%s/%s frames=%u samples=%u\n",
+                   position,page,s.state.c_str(),s.substate.c_str(),s.frames,s.samples);
+        }
+        if(position==decaid::replayDuration()) break;
+        playTo(position+std::min(20u,decaid::replayDuration()-position));
+    }
+    printf("shots=%u finished=%u offline=%u\n",shots,finished,offline);
+    return 0;
+}
+}
+#endif
+
 int main(int argc, char **argv) {
 #ifdef CORE2_DEMO
     if(argc==2 && !std::strcmp(argv[1],"--test-setup")) return testSetup();
@@ -749,8 +800,15 @@ int main(int argc, char **argv) {
         capture("fixture-logged.bmp");
         return ui::state()==ui::State::Done ? 0 : 8;
     }
+    if(argc==4 && !std::strcmp(argv[1],"--record")) return decaid::record(argv[2],argv[3]);
+    bool replay=(argc==3 && !std::strcmp(argv[1],"--replay")) ||
+                ((argc==3 || argc==4) && !std::strcmp(argv[1],"--replay-test"));
+    if(replay) {
+        if(!decaid::loadReplay(argv[2])) return 1;
+        if(!std::strcmp(argv[1],"--replay-test")) return replayTest(argc==4 ? argv[3] : nullptr);
+    }
     bool live=argc==3 && (!std::strcmp(argv[1],"--live") || !std::strcmp(argv[1],"--probe"));
-    if ((live && !decaid::connect(argv[2])) || (!live && argc!=1)) {
+    if ((live && !decaid::connect(argv[2])) || (!live && !replay && argc!=1)) {
         std::fprintf(stderr,"Usage: kitchen [--live IPv4[:port]]\n");
         return 1;
     }
@@ -768,7 +826,11 @@ int main(int argc, char **argv) {
         capture("live.bmp");
         return s.state.empty() || !s.workflow;
     }
-    const char *title=live ? "Decent  |  Echte Maschine" : "Decent | Simulation   U Auswahl   F Morgen   G Assistent   |   Space Bezug";
+    live|=replay;
+    bool paused=false;
+    unsigned speed=1;
+    uint32_t budget=0;
+    const char *title=replay ? "Decent | Offline-Replay" : live ? "Decent  |  Echte Maschine" : "Decent | Simulation   U Auswahl   F Morgen   G Assistent   |   Space Bezug";
 #endif
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return SDL_Log("%s",SDL_GetError()), 1;
     auto window = SDL_CreateWindow(title,
@@ -797,12 +859,47 @@ int main(int argc, char **argv) {
     bool running = true;
     while (running) {
         auto now = SDL_GetTicks();
+#ifndef CORE2_DEMO
+        if(replay) {
+            auto end=decaid::replayDuration();
+            if(!paused && position<end) {
+                budget+=(now-last)*speed;
+                auto delta=std::min(budget,end-position);
+                if(delta<end-position) delta-=delta%20;
+                playTo(position+delta);
+                budget-=delta;
+            }
+            char text[160];
+            snprintf(text,sizeof text,"Replay %.1f / %.1f s  %s %ux | Space pause, Right +0.2 s, 1/2/4 speed",
+                     position/1000.,end/1000.,position==end?"Finished":paused?"Paused":"",speed);
+            static std::string lastTitle;
+            if(lastTitle!=text) {
+                lastTitle=text;
+                SDL_SetWindowTitle(window,text);
+            }
+        } else
+#endif
         advance(now-last);
         last = now;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
             if (e.type == SDL_WINDOWEVENT) dirty = true;
+#ifndef CORE2_DEMO
+            if(replay) {
+                if(e.type==SDL_KEYDOWN) {
+                    auto k=e.key.keysym.sym;
+                    if(k==SDLK_ESCAPE) running=false;
+                    if(k==SDLK_SPACE && !e.key.repeat) paused=!paused;
+                    if(k==SDLK_1 || k==SDLK_2 || k==SDLK_4) speed=k-SDLK_0;
+                    if(k==SDLK_RIGHT) {
+                        paused=true;
+                        playTo(position+std::min(200u,decaid::replayDuration()-position));
+                    }
+                }
+                continue;
+            }
+#endif
             if (e.type == SDL_KEYDOWN && !down) {
                 auto k = e.key.keysym.sym;
 #ifdef CORE2_DEMO

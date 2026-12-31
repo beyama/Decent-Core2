@@ -9,30 +9,33 @@ fi
 export PIO=${PIO:-pio}
 usage() {
     cat <<'HELP'
-./dev [demo]           Core2-Demo auf dem Mac bauen, testen und öffnen
-./dev offline          Frühere Bedienvarianten vergleichen
-./dev live [IP:PORT]   Echte Maschine bedienen (direkte Befehle)
-./dev test             Mac bauen und UI-Tests ausführen
-./dev check            Zusätzlich lokale Decaid-Simulation und Firmware-Build
-./dev build            Nur Core2-Firmware bauen
-./dev flash [PORT] [--full]   Firmware auf den Core2 spielen
-./dev status [PORT]    Touch und Firmware über USB prüfen
-./dev fast             Optionales Werkzeug für Differenz-Uploads installieren
+./dev [demo]                 Build, test and open the Core2 demo on Mac
+./dev offline                Compare earlier UI designs
+./dev record [IP:PORT]       Record read-only to .pio/recordings/ until Ctrl+C
+./dev replay FILE            Play a recording offline on Mac
+./dev replay-test FILE [MS]  Trace UI transitions or save an image at MS
+./dev live [IP:PORT]         Control the real machine (taps send commands)
+./dev test                   Build and run headless Mac tests
+./dev check                  Also test loopback, firmware build and protocol
+./dev build                  Build Core2 firmware only
+./dev flash [PORT] [--full]  Replace Core2 firmware over USB
+./dev status [PORT]          Check touch and firmware over USB
+./dev fast                   Install optional incremental upload tools
 HELP
 }
 fail() { echo "$*" >&2; exit 2; }
 usb() {
     if [ -n "${1:-}" ]; then port=$1; else
         set -- /dev/cu.usbserial-*
-        [ "$#" = 1 ] && [ -c "$1" ] || fail "Kein eindeutiger Core2. USB prüfen oder PORT angeben."
+        [ "$#" = 1 ] && [ -c "$1" ] || fail "Cannot identify a single Core2. Check USB or specify PORT."
         port=$1
     fi
-    [ -c "$port" ] || fail "Kein serieller Port: $port"
+    [ -c "$port" ] || fail "Invalid serial port: $port"
 }
 case "$cmd" in
     help|-h|--help) usage ;;
     demo|offline|test|check)
-        [ "$#" = 0 ] || fail "Siehe ./dev help"
+        [ "$#" = 0 ] || fail "See ./dev help"
         case "$cmd" in
             demo) exec ./sim/run.sh ;;
             offline) exec ./sim/run.sh --offline ;;
@@ -44,11 +47,37 @@ case "$cmd" in
                 c++ -std=c++17 -Isrc -Isrc/ui -I.pio/libdeps/core2/ArduinoJson/src sim/protocol_test.cpp -o .pio/protocol-test
                 exec .pio/protocol-test ;;
         esac ;;
+    record|replay|replay-test)
+        if [ "$cmd" = record ]; then
+            [ "$#" -le 1 ] || fail "See ./dev help"
+            host=${1:-${DECAID_HOST:-}}
+            if [ -z "$host" ] && [ -s .pio/tablet ]; then host=$(cat .pio/tablet); fi
+            [ -n "$host" ] || fail "Set the tablet address with ./dev record IP or DECAID_HOST"
+            umask 077
+            mkdir -p .pio/recordings
+            set -- "$host" ".pio/recordings/$(date +%Y%m%d-%H%M%S).jsonl"
+        else
+            if [ "$cmd" = replay-test ] && [ "$#" = 2 ]; then
+                case "$2" in ""|*[!0-9]*) fail "Specify milliseconds as a nonnegative integer" ;; esac
+            else
+                [ "$#" = 1 ] || fail "See ./dev help"
+            fi
+            [ -f "$1" ] || fail "Specify a recording file. See ./dev help"
+        fi
+        ./sim/run.sh --test
+        if [ "$cmd" = replay-test ]; then
+            input=$1
+            case "$input" in /*) ;; *) input="$PWD/$input" ;; esac
+            shift
+            cd .pio/kitchen-mac
+            exec ./kitchen --replay-test "$input" "$@"
+        fi
+        exec .pio/kitchen-mac/kitchen "--$cmd" "$@" ;;
     live)
-        [ "$#" -le 1 ] || fail "Siehe ./dev help"
+        [ "$#" -le 1 ] || fail "See ./dev help"
         host=${1:-${DECAID_HOST:-}}
         if [ -z "$host" ] && [ -s .pio/tablet ]; then host=$(cat .pio/tablet); fi
-        [ -n "$host" ] || fail "Tablet angeben mit ./dev live IP oder DECAID_HOST"
+        [ -n "$host" ] || fail "Set the tablet address with ./dev live IP or DECAID_HOST"
         exec ./sim/run.sh --live "$host" ;;
     build) exec "$PIO" run -e core2 ;;
     fast)
@@ -59,10 +88,10 @@ case "$cmd" in
         if [ "$#" -gt 0 ] && [ "$1" != --full ]; then port=$1; shift; fi
         usb "$port"
         if [ "$cmd" = flash ]; then
-            [ "$#" -le 1 ] || fail "Siehe ./dev help"
+            [ "$#" -le 1 ] || fail "See ./dev help"
             exec ./upload.sh "$port" "$@"
         fi
-        [ "$#" = 0 ] || fail "Siehe ./dev help"
+        [ "$#" = 0 ] || fail "See ./dev help"
         py="$(dirname "$(command -v "$PIO")")/python"
         [ -x "$py" ] || py=python3
         exec "$py" tools/status.py "$port" ;;

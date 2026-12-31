@@ -1,88 +1,74 @@
-# Decent auf dem Mac
+# Decent Core2 on macOS
 
-Im Projektstamm mit `./dev demo` die [Core2-Demo](../README.md) starten. Die folgenden Vergleichsvarianten laufen mit `./dev offline`. Benötigt CMake ab 3.24, SDL2 und einen C++17-Compiler (auf dem Mac z. B. Xcode Command Line Tools und `brew install cmake sdl2`). Beim ersten Build lädt CMake LVGL 9.3.0 von GitHub und prüft die SHA-256-Summe. Alle Build-Dateien liegen unter `.pio/kitchen-mac`.
+Use [the Core2 demo](../README.md#try-the-demo) for current UI work. Use [record and replay](../README.md#record-and-replay-shots) to investigate real shot data offline. This guide covers the Mac live client and earlier comparison screens.
 
-## Freie Auswahl im Vergleichsmodus
+Run commands from the repository root. You need CMake 3.24 or newer, SDL2 and a C++17 compiler. Install Xcode Command Line Tools and run `brew install cmake sdl2`. CMake downloads LVGL 9.3.0 from GitHub on the first build and verifies its SHA-256 checksum. Builds live under `.pio/kitchen-mac/`.
 
-Nach dem Aufwecken ist die Übersicht schon während des Aufheizens bedienbar. Mit **U** springst du direkt zur betriebsbereiten Übersicht. Beim ersten Start sind Classic, 16 g und 1 zu 2 vorbelegt. Nach jedem beendeten Bezug speichert der Simulator Profil, Dosis und Verhältnis oder festes Ziel in `.pio/kitchen-mac/last-recipe.txt`. Bei einem vorzeitigen Stopp zählt das eingestellte Ziel. Änderungen ohne Bezug überschreiben die gespeicherten Werte nicht.
+## Live control
 
-- **Dosis** oben links antippen. Die Beschriftung zeigt die Herkunft der Menge. Die Waage öffnet sich immer zuerst. Mit Tara auf null setzen und im Simulator 16 g auflegen oder per Pfeiltaste eine Messung einspielen. ± ändert die Messung um 0,1 g. Erst **Gewicht nutzen** übernimmt den Wert.
-- **Manuell** wählen, wenn die Bohnen bereits gewogen sind. Die Schnellwerte sind 14, 16, 18 und 20 g. Mit ± feinjustieren oder auf die Zahl mit Stift tippen und über den Ziffernblock 0,1 bis 99,9 g eingeben. **OK** kehrt zur manuellen Ansicht zurück. **Gewicht nutzen** bestätigt. Der Pfeil oben links verwirft Änderungen.
-- **Profil** und **Stopp** lassen sich direkt ändern. Das Verhältnis berechnet die Ausgabe bei neuer Dosis automatisch neu. Ein festes Grammziel bleibt unverändert.
-- **Leertaste** simuliert die Taste an der Maschine. **Neuer Bezug** übernimmt die letzten Einstellungen. Über das Power-Symbol geht es zurück in den Ruhezustand.
+**`./dev live TABLET_IP` sends commands to the machine on tap.** Use `TABLET_IP:PORT` to override port 8080. Grant macOS local network access. The local HTTP API uses neither authentication nor encryption. Use a trusted network.
 
-## Live mit Decaid
+The **Decent | Echte Maschine** window initially reads the tablet workflow. It leaves local demo recipes untouched. There is no automatic tare or heartbeat on startup. Simulation keys are disabled. Press 0 to reset the window size or Esc to close without sending a command.
 
-Für den Offlinebetrieb wie bisher `./dev offline` verwenden. Für die echte Maschine auf dem Mac `./dev live TABLET_IP` starten. Ein abweichender Port kann als `TABLET_IP:PORT` angegeben werden. Der Mac benötigt Zugriff auf das lokale Netzwerk. Der Simulator verwendet die lokale HTTP-API ohne Anmeldung oder Verschlüsselung, daher nur im vertrauten Netz verwenden.
+1. When the machine sleeps, tap **Aufwecken**. Preparation appears when Decaid reports an active state. After five seconds without machine data the Mac reports an error and retries automatically. `idle` is the reported state and carries no independent temperature guarantee.
+2. Tap **Bohnen** to open the scale or switch to manual entry. Readings older than two seconds expire. **Tara** tares a connected scale with fresh data. Negative readings can be displayed. Only positive weights up to 99.9 g can become the dose.
+3. Tap the profile name to open the list loaded from Decaid. Page with the arrows. **Stopp** edits the ratio or grams. Decaid receives the computed weight. The Mac treats a loaded yield as fixed because the original entry mode is unknown.
+4. Selecting a profile, tapping **Gewicht nutzen** or confirming a yield sends the edit in idle or heating states. Recipe controls are locked in other states. With a ratio, a dose edit also sends the recalculated target. A fixed target stays unchanged. Intermediate edits and the back arrow send nothing. Rapid edits are queued in order. Reload from the tablet after conflicts or errors. Verify ambiguous results on the tablet. The display alone cannot guarantee an automatic stop, especially without a scale.
+5. Start and stop the shot at the machine. The graph opens on `espresso`. Green shows pressure up to 12 bar, blue flow up to 12 ml/s, yellow weight up to the greater of 40 g and 110% of target, and red group temperature up to 110 °C. Time starts when the Mac detects the shot. The graph keeps up to 301 samples at roughly five samples per second. After the shot, tap **Zur Auswahl** to leave the graph.
+6. Tap the power icon while idle to put the machine to sleep.
 
-Das Fenster **Decent | Echte Maschine** liest den aktuellen Workflow direkt vom Tablet. Die lokale Beispieldatei bleibt unberührt. Beim Öffnen wird nur gelesen. Es gibt kein automatisches Tarieren und keinen Heartbeat. Die Simulationstasten sind gesperrt. Esc beendet das Fenster, 0 stellt die Originalgröße her.
+### Water, steam and rinse
 
-1. Im Live-Modus werden Befehle mit einem Tipp ohne Rückfrage gesendet. Bei schlafender Maschine zeigt der Bildschirm nur **Aufwecken**. Die Vorbereitung erscheint, sobald Decaid einen aktiven Zustand meldet. Ohne Maschinendaten erscheint nach fünf Sekunden eine Fehlermeldung. Die Verbindung wird automatisch erneut versucht. Der Status stammt aus Decaid. `idle` ist der gemeldete Maschinenzustand, keine eigene Temperaturfreigabe.
-2. Ein einfacher Tipp auf **Bohnen** öffnet die Live-Waage mit Tara und manueller Alternative. Messungen älter als zwei Sekunden gelten als fehlend. **Tara** tariert die verbundene Waage bei aktuellen Messdaten direkt. Negative Werte können angezeigt und nur positive Werte bis 99,9 g als Dosis verwendet werden.
-3. Der Profilname öffnet die beim Start geladene Decaid-Liste. Mit den Pfeilen seitenweise blättern. **Stopp** öffnet den Editor für Verhältnis oder Gramm. Decaid erhält das berechnete Gewicht. Aus einem geladenen Zielgewicht lässt sich der ursprüngliche Eingabemodus nicht ablesen. Es wird deshalb als festes Ziel dargestellt.
-4. Die Profilwahl, **Gewicht nutzen** und die Bestätigung des Stoppgewichts übertragen die Änderung direkt an Decaid. Das gilt im Leerlauf und während des Aufheizens. In anderen Zuständen sind die Rezeptfelder gesperrt. Bei einem Verhältnis sendet die Dosisänderung auch das berechnete Ziel. Ein festes Ziel bleibt unverändert. Zwischenwerte beim Einstellen und der Zurück-Pfeil senden nichts. Der Simulator überträgt schnelle Änderungen der Reihe nach. Bei Konflikten oder Fehlern die Werte vom Tablet neu laden. Bei unklarer Rückmeldung den aktuellen Workflow auf dem Tablet kontrollieren. Die Anzeige allein garantiert keinen automatischen Stopp, insbesondere bei fehlender Waage.
-5. Bezug an der Maschine starten und bei Bedarf dort stoppen. Der Simulator sendet weder Start noch Stopp. Bei `espresso` öffnet sich die Kurve. Grün zeigt Druck, Blau Maschinenfluss, Gelb Waagengewicht und Rot Gruppentemperatur. Die Skalen reichen von null bis 12 bar, 12 ml/s, mindestens 40 g bzw. 110 % des Ziels und 110 °C. Die Zeit läuft ab Erkennung auf dem Mac. Die Darstellung nimmt etwa fünf Stichproben je Sekunde und zeigt zuletzt bis zu 301 Punkte. Beim Verlassen von `espresso` bleibt die Kurve bis **Zur Auswahl** sichtbar.
-6. Ein Tipp auf das Power-Symbol im Leerlauf versetzt die Maschine direkt in den Ruhezustand. Beim Beenden des Fensters wird kein Befehl gesendet.
+**Wasser** and **Dampf** open settings. Start and stop dispensing at the machine. The display switches automatically for `hotWater`, `steam`, `flush` and `steamRinse`. Elapsed time starts at detection and includes pauses. The overview returns afterwards.
 
-### Wasser, Dampf und Spülen
+- **Wasser** sets temperature (50–95 °C) and volume (1–250 ml). During dispensing, the display separates the current scale reading in grams from the initial volume. Temperature is a setpoint. The DE1 lacks a reliable outlet temperature reading. Decaid's [hot water controller](https://github.com/decentespresso/decaid/blob/main/lib/src/controllers/hot_water_sequencer.dart) uses the target at scale-stop activation. Check a changed volume limit on the next dispense.
+- **Dampf** sets flow (0.4–2.5 ml/s) and time limit (1–255 s). During steaming, the display shows reported steam temperature and elapsed time.
+- **Spuelen** shows elapsed time and current machine flow. A steam rinse has its own label.
 
-Die Tasten **Wasser** und **Dampf** öffnen Einstellungen. Die Ausgabe startet und stoppt an der Maschine. Bei `hotWater`, `steam`, `flush` und `steamRinse` wechselt das Display auch ohne vorherige Auswahl automatisch zur passenden Ansicht. Die Zeit läuft ab Erkennung auf dem Mac und umfasst Pausen. Nach dem Vorgang erscheint wieder die Übersicht.
+Edits to a setting accumulate for 250 ms. Yellow numbers are pending. The client sends only changed fields and checks the workflow response even if you leave the page. Confirmation applies to the tablet workflow. The machine may apply the setting later.
 
-- **Wasser** stellt die Zieltemperatur (50–95 °C) und die Menge (1–250 ml) ein. Im Bezug sind die aktuelle Waagenmessung in Gramm, sofern verfügbar, und der zu Beginn gelesene Volumenwert getrennt sichtbar. Die Temperatur ist ein Sollwert. Die DE1 meldet keine verlässliche Auslauftemperatur. Decaids [Heißwassersteuerung](https://github.com/decentespresso/decaid/blob/main/lib/src/controllers/hot_water_sequencer.dart) übernimmt beim Aktivieren des Waagenstopps das damalige Ziel. Für einen geänderten Mengenstopp den nächsten Bezug zugrunde legen.
-- **Dampf** stellt Durchfluss (0,4–2,5 ml/s) und Zeitlimit (1–255 s) ein. Bei laufendem Dampf wird die gemeldete Dampftemperatur angezeigt. Das Zeitlimit ist eine Vorgabe, die Uhr zeigt die verstrichene Zeit.
-- **Spülen** zeigt die verstrichene Zeit und den aktuellen Maschinenfluss. Eine Dampfspülung wird gesondert bezeichnet.
+### Automatic weighing
 
-Schnelle Änderungen am selben Wert werden für 250 ms gesammelt. Gelbe Zahlen sind noch ausstehend. Die Anwendung schreibt ausschließlich geänderte Felder über den Workflow und prüft sie anhand der Antwort. Währenddessen kannst du die Seite verlassen. Die Bestätigung gilt für den Tablet-Workflow. Sie belegt keine sofortige Wirkung an der Maschine im laufenden Bezug. Die Anzeige selbst sendet keine Start- oder Stoppbefehle für diese Vorgänge.
+The scale indicator is green for fresh data, yellow for a connected scale without fresh data and red without a confirmed connection. Wi-Fi and battery refer to the Mac. The Wi-Fi symbol is white when a network is detected and gray otherwise. Battery level appears on battery power.
 
-### Automatisch wiegen
+1. Place an empty cup on the scale. In the Mac live client, tap **Bohnen** twice in the same spot within 350 ms. The first tap opens the scale, the second requests tare. Wait for zero. The [Core2 and Mac demo](../README.md#dose-and-yield) use a 450 ms window.
+2. Add beans. Stability requires at least 1 g, five samples over at least 700 ms and a spread of at most 0.2 g. After adding more beans, wait for stability again.
+3. Lift at **Stabil**. Gripping can temporarily raise the load. The first unloaded sample must arrive within 650 ms of the last stable reading. The removal check can finish later. At least three readings over 300 ms at or below +0.3 g confirm the lift. A negative reading followed by zero counts. The dose stays visible during the check. A ratio also updates the yield.
+4. Cancel to stop weighing. Before the first stable dose, gaps reset the stability window. The intended behavior is to reject a missing zero, scale disconnection, a gap longer than one second after stability, a shot starting or an unstable lift. The timeout is 90 seconds. See [issue #3](https://github.com/beyama/Decent-Core2/issues/3) for the refill edge case. These thresholds are experimental.
 
-Ein grüner Punkt neben **Waage** zeigt aktuelle Messwerte an. Bei einer verbundenen Waage ohne frische Messwerte erscheint der Punkt gelb, ohne bestätigte Verbindung rot. WLAN und Akku gehören im Simulator zum Mac. Das WLAN-Symbol ist bei erkanntem Funknetz weiß und sonst grau. Der Akkustand erscheint nur im Batteriebetrieb. Für den Core2 sind später WLAN-Verbindungsstatus, `M5.Power.getBatteryLevel()` und die VBUS-Messung am Gerät zu prüfen.
+### Profiles and confirmation
 
-1. Leeren Bohnenbecher auf die verbundene Waage stellen. Auf **Bohnen** tippen und innerhalb von 350 ms ein zweites Mal an dieselbe Stelle tippen. Die Waage öffnet sich schon beim ersten Tipp. Das löst Tara aus. Auf den gemessenen Nullpunkt warten.
-2. Bohnen einfüllen. Die Anzeige meldet ein stabiles Gewicht ab 1 g nach mindestens 700 ms mit maximal 0,2 g Schwankung. Wenn man nachfüllt, muss sich der Wert erneut stabilisieren.
-3. Bei **Stabil** den Becher abheben. Der letzte stabile Wert bleibt beim Greifen für 650 ms erhalten, auch wenn der Druck kurz ansteigt. Der erste entlastete Messwert muss in diesem Fenster eintreffen. Die anschließende Nullpunktprüfung darf darüber hinaus dauern. Sobald die Waage für mindestens 300 ms und drei Messungen auf den Nullpunkt (bis +0,3 g) oder darunter zurückkehrt, wird die letzte stabile Dosis übernommen. Auch ein kurzer negativer Ausschlag mit anschließender Rückkehr auf null zählt. Die Anzeige hält währenddessen die Dosis fest. Bei einer Ratio wird das neue Zielgewicht mitgesendet.
-4. Abbrechen beendet die Messung. Vor der ersten stabilen Dosis wartet die Automatik bei Messpausen weiter. Ein fehlender Nullpunkt, eine unterbrochene Waagenverbindung, eine Messpause von mehr als einer Sekunde nach einem stabilen Wert, ein Zustandswechsel zum Bezug oder fehlende Stabilität beim Abheben verhindern die Übernahme. Die Automatik endet nach spätestens 90 Sekunden. Die Grenzwerte sind Versuchsparameter.
+Both clients poll slots 0–2 of `GET /api/v1/store/streamline-app/favorite-profiles` about every 15 seconds. They match by profile ID and show original titles. Remaining profiles fill empty, unknown or duplicate slots. Weight stop uses `context.targetYield`. Individual profile steps can control pressure or flow.
 
-### Profil und Rückmeldung
+A matching PUT response displays **Vom Tablet gelesen**. Incomplete or contradictory responses should trigger a workflow GET. Background polling continues. See [issue #2](https://github.com/beyama/Decent-Core2/issues/2) for incomplete profile acknowledgements and [issue #1](https://github.com/beyama/Decent-Core2/issues/1) for a stale target after a failed edit. Check the tablet before relying on a disputed value.
 
-Die erste Profilseite übernimmt die ersten drei Streamline-Favoriten in der Reihenfolge des Tablets. Core2 und Mac lesen dazu etwa alle 15 Sekunden die Plätze 0 bis 2 aus `GET /api/v1/store/streamline-app/favorite-profiles`. Die Zuordnung läuft über die Profil-ID. Angezeigt wird der Originaltitel. Freie, unbekannte oder doppelte Plätze werden mit weiteren Profilen aus der Liste aufgefüllt. Für den Gewichtsstopp gilt das im Workflow gelesene `context.targetYield`. Die Pumpe kann in einzelnen Schritten druck- oder flussgesteuert arbeiten.
+At shot start the client captures the active recipe for comparison with a new entry from `GET /api/v1/shots?limit=1&order=desc`. **Protokoll stimmt** means the profile identifier, dose and target match. The stop reason appears separately. Profile parameter changes may change the identifier. Missing entries or identifiers prevent comparison. This check covers neither actual yield nor firmware behavior.
 
-Core2 und Mac vergleichen den zurückgegebenen Workflow direkt mit der gewünschten Änderung. Bei einer passenden Antwort auf den PUT erscheint **Vom Tablet gelesen**. Ist die Antwort unvollständig oder widersprüchlich, fragt die Anwendung den Workflow per GET ab. Regelmäßige Hintergrundabfragen laufen weiter. Diese Meldung bestätigt Decaids Workflow, keine physische Rückmeldung der Maschine. Bei einem Konflikt das Tablet prüfen und neu laden.
+## Legacy comparison modes
 
-Beim erkannten Bezug vergleicht der Simulator den aktiven Workflow mit dem anschließend neu erschienenen Eintrag von `GET /api/v1/shots?limit=1&order=desc`. **Protokoll stimmt** bedeutet, dass Profilkennung, Dosis und Ziel übereinstimmen. Der Stoppgrund wird separat angezeigt, sofern vorhanden. Die Kennung kann sich auch bei geänderten Profilparametern unterscheiden. Ein fehlender Eintrag oder eine fehlende Kennung erlaubt keinen Vergleich. Der Vergleich prüft weder die tatsächliche Ausgabemenge noch selbstständig die Maschinenfirmware.
+Run `./dev offline`. After waking, you can edit during warm-up. Press **U** for the ready overview. Initial settings are Classic, 16 g and 1:2. After each finished shot, the simulator saves profile, dose and ratio or fixed yield to `.pio/kitchen-mac/last-recipe.txt`. Early stops retain the configured target. Edits without a shot leave the saved recipe unchanged.
 
-### Prüfung
+- **Dosis** shows the dose source and opens the scale. Tap **Tara** to zero it. Simulate 16 g, use arrow keys or adjust by 0.1 g. **Gewicht nutzen** accepts the reading.
+- **Manuell** offers 14, 16, 18 and 20 g. Fine-tune with ± or tap the number to enter 0.1–99.9 g. **OK** returns to the manual view. Confirm with **Gewicht nutzen** or discard with the back arrow.
+- Edit **Profil** and **Stopp** directly. A ratio recalculates yield when the dose changes. **Neuer Bezug** retains the last settings. The power icon returns to sleep.
 
-`./dev check` startet einen lokalen Testserver mit künstlichen Messwerten. Alle PUT-Tests sind auf Loopback beschränkt. Der Test schreibt mehrere `fixture-*.bmp` in `.pio/kitchen-mac`. `kitchen --probe TABLET_IP` liest sechs Sekunden ohne Bedienung und speichert `live.bmp` im aktuellen Verzeichnis. Beide Varianten am besten aus einem temporären Verzeichnis mit absoluten Pfaden aufrufen.
-
-## Morgenablauf zum Vergleich
-
-**Aufwecken** führt nach 1,2 Sekunden zum Wiegen. Die Heizung läuft sechs Sekunden im Hintergrund. Mit **F** startest du direkt beim Wiegen mit kalter Maschine. Die Vergleichstasten F und U setzen die Vorbereitung zurück.
-
-1. Oben links lässt sich das Profil beim Wiegen, bei der Ausgabemenge und in der Zusammenfassung wechseln. Die Auswahl bringt dich zur gleichen Seite zurück und erhält deine Eingaben. Das erste Beispielprofil ist Classic.
-2. **Tara** setzt die simulierte Waage auf null. **16 g** legt eine Beispieldosis auf, ± verändert sie um 0,1 g. Die Pfeiltasten am Mac simulieren externe Messwerte. **Weiter** übernimmt ein positives Gewicht.
-3. Wähle eine Ratio oder tippe auf das Feld mit dem Wechselzeichen, um ein festes Grammziel einzustellen. **Ausgabemenge festlegen** übernimmt das Ziel. Der Pfeil oben rechts führt zurück.
-4. Über die Karten in der Zusammenfassung lassen sich Dosis und Ausgabe ändern. Erst wenn die Heizung bereit ist, simuliert die Leertaste den Start an der Maschine. Während des Bezugs bleibt das Profil gesperrt.
-5. Über **Neuer Bezug** oder nach dem Ruhezustand bleiben Profil und Zielmodus während der Sitzung erhalten. Die Dosis wird erneut gewogen.
-
-## Assistent zum Vergleich
-
-**G** startet die leere Vorbereitung. Wiegen und Profilwahl sind in beliebiger Reihenfolge möglich. Nach der ersten Auswahl öffnet sich die nächste fehlende Eingabe automatisch. Bei einer geänderten Dosis muss ein Verhältnis erneut bestätigt werden. Ein weiteres G startet wieder die freie Auswahl.
-
-| Taste | Simulation |
+| Key | Action |
 | --- | --- |
-| 1 / 2 / 3 | Zurücksetzen auf Ruhezustand, Aufheizen oder Vorbereitung |
-| 4 / 5 | Tablet unerreichbar oder Maschine getrennt. Erneut testen führt in den Ruhezustand |
-| F / U | Morgenablauf mit Aufheizen oder freie Auswahl starten |
-| G | Assistent öffnen oder zwischen den bisherigen Varianten wechseln |
-| Pfeil hoch / runter | 18 g oder 16 g auf die Waage legen |
-| Leertaste | Maschinentaste für Start und vorzeitigen Stopp |
-| 0 / Esc | Fenster auf 320 × 240 setzen oder beenden |
+| 1 / 2 / 3 | Reset to sleeping, heating or preparation |
+| 4 / 5 | Simulate unreachable tablet or disconnected machine. Retry returns to sleep. |
+| F | Start the morning flow with a cold machine |
+| U | Jump to free selection with the machine ready |
+| G | Toggle the guided flow |
+| Up / Down | Simulate 18 g or 16 g |
+| Space | Simulate the machine button to start or stop early |
+| 0 / Esc | Reset to 320 × 240 or close |
 
-## API
+In the morning flow, **Aufwecken** opens weighing after 1.2 seconds. Heating continues for six seconds. Change the profile while weighing, setting yield or reviewing the summary without losing edits. Tap **Weiter** after a positive reading. Choose a ratio or switch to fixed weight and confirm with **Ausgabemenge festlegen**. Use the summary cards to edit. Space starts a shot once heating finishes. The profile locks during the shot. A new shot or sleep retains the profile and target mode for the session. Weigh the dose again.
 
-Die [Decaid-API](https://github.com/decentespresso/decaid/blob/main/doc/Api.md) dokumentiert die Profilliste unter `GET /api/v1/profiles` und das Zielgewicht unter `context.targetYield` im Workflow (`/api/v1/workflow`). Die Streams `/ws/v1/scale/snapshot` und `/ws/v1/machine/snapshot` liefern Live-Daten.
+In the guided flow, begin with a blank recipe. Weigh and choose a profile in either order. The next missing input opens automatically. A changed dose requires ratio confirmation again.
 
-## Tests
+## API and verification
 
-`./dev test` prüft die lokalen Abläufe. Die Zeiten der Demo sind simuliert. Im Live-Modus bestimmen die Rückmeldungen von Decaid den Maschinenzustand. Weitere Details stehen in [AGENTS.md](../AGENTS.md).
+The [Decaid API](https://github.com/decentespresso/decaid/blob/main/doc/Api.md) describes `GET /api/v1/profiles` and `/api/v1/workflow`. Live measurements arrive on `/ws/v1/scale/snapshot` and `/ws/v1/machine/snapshot`.
+
+Run `./dev test` locally and `./dev check` for the [full checks](../AGENTS.md#reproduce-and-verify). Automated network traffic stays on loopback. Test images appear in `.pio/kitchen-mac/`. For a requested read-only live check, run the built `kitchen --probe TABLET_IP` from a temporary directory using the binary's absolute path. It reads for six seconds and writes `live.bmp` in the current directory.

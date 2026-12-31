@@ -1,42 +1,39 @@
-# Core2 · Decaid-Verbindungstest
+# Core2 connection probe
 
-Dieses eigenständige PlatformIO-Projekt prüft Display, Touch, WLAN und den Weg vom M5Stack Core2 v1.3 über das Decaid-Tablet zur Kaffeemaschine. Das Tablet stellt die REST-API bereit. Der Core2 spricht die Maschine nicht direkt über Bluetooth an.
+This standalone PlatformIO project tests the M5Stack Core2 v1.3 display, touch, Wi-Fi and the path through the Decaid tablet to the espresso machine. The tablet exposes the REST API. The probe uses M5Unified and M5GFX, with no LVGL, machine controls or persistent Wi-Fi setup. For the current application, use the [root project](../README.md).
 
-## Bauen und prüfen
+## Build and test
 
-Im Verzeichnis `apps/kitchen` mit PlatformIO und einem C++11-Compiler ausführen. Für die Python-Skripte wird pyserial benötigt, das in der Python-Umgebung von PlatformIO enthalten ist.
+Start at the repository root. You need PlatformIO, a C++11 compiler and pyserial, which is included in PlatformIO's Python environment.
 
 ```sh
+cd probe
 pio run
 test/run.sh
 python3 -B test/setup_test.py
 ```
 
-Der erste Build installiert M5Unified und ArduinoJson. Die Tests greifen weder auf das Board noch auf die Maschine zu. Die Board-Konfiguration folgt der [M5Stack-Dokumentation](https://docs.m5stack.com/en/core/Core2_v1.3). Für den USB-Upload ist hier eine reduzierte Baudrate von 230400 eingestellt.
+The first build installs M5Unified and ArduinoJson. Tests run without the board or machine. The configuration follows the [M5Stack documentation](https://docs.m5stack.com/en/core/Core2_v1.3) with USB uploads at 230400 baud.
 
-## Am Gerät
+## Run on hardware
 
-1. Decaid auf dem Tablet starten. Tablet und Core2 brauchen ein gemeinsames lokales Netz. Der Core2 nutzt 2,4 GHz.
-2. Mit `pio device list` den USB-Port prüfen. Vor dem ersten Flashen die Werksfirmware sichern. `pio run -t upload --upload-port PORT` ersetzt das Programm auf dem Gerät.
-3. Ohne laufenden seriellen Monitor `python3 setup_usb.py PORT TABLET_IP` starten. Auf dem Mac kann man `~/.platformio/penv/bin/python` verwenden. Der Port ist z. B. `/dev/cu.usbserial-...`. WLAN-Name und Passwort werden interaktiv abgefragt. Die Firmware behält sie nur im RAM. Nach einem Neustart Schritt 3 wiederholen.
-4. Der erste Test läuft nach der Eingabe. Über die Taste unten auf dem Display lässt er sich wiederholen. Vor der Einrichtung zählt dieselbe Taste Berührungen.
+1. Start Decaid on the tablet. Use the same trusted local network for both devices. The Core2 uses 2.4 GHz.
+2. In `probe/`, find the USB port with `pio device list`. Back up factory firmware before the first flash. `pio run -t upload --upload-port PORT` replaces the program on the device.
+3. Close serial monitors and run `python3 setup_usb.py PORT TABLET_IP`. On macOS you can use `~/.platformio/penv/bin/python`. A typical port is `/dev/cu.usbserial-...`. Enter the network name and password at the prompts. The firmware keeps them in RAM. Repeat this step after every restart.
+4. The first test starts after setup. Tap the bottom button to repeat it. Before setup, the button counts touches.
 
-Der Bildschirm zeigt das Ergebnis des letzten Tests, keine laufend aktualisierte Messung. Die HTTP-Anfragen laufen in einer eigenen Task. Das Gerät sendet ausschließlich zwei GET-Anfragen pro Test an Port 8080. Kein Heartbeat, keine Steuerbefehle und keine Weiterleitungen. Nur im vertrauenswürdigen Netz verwenden.
+The display shows the last result. A separate task sends two GET requests per test on port 8080, without heartbeats, machine commands or redirects.
 
-| Pfad | Auswertung |
+| Path | Result |
 | --- | --- |
-| `/api/v1/webui/server/status` | `serving` und Antwortzeit der Weboberfläche |
-| `/api/v1/machine/state` | `state.state` und `state.substate`, alternativ einfacher Zustand oder getrennte Maschine |
+| `/api/v1/webui/server/status` | Web UI `serving` flag and latency |
+| `/api/v1/machine/state` | `state.state` and `state.substate`, a plain state or a disconnected machine |
 
-Bei 115200 Baud liefert `PROBE?` als eigene Zeile die Displaygröße, Touch-Verfügbarkeit, PSRAM und den erkannten Bewegungssensor. `REPORT?` ergänzt die Zahl der Touch-Tests und den letzten Verbindungsstatus. Beide Befehle lesen nur den Core2 aus.
+At 115200 baud, send `PROBE?` on its own line for display size, touch availability, PSRAM and detected motion sensor. `REPORT?` adds touch count and last connection status. Both queries read only the Core2.
 
-## Nächster Schritt
+## Incremental uploads
 
-Für einen UI-Prototyp zuerst festlegen, welche Zustände bei einem Blick aus der Entfernung sichtbar sein sollen. Schlafend, betriebsbereit, Tablet nicht erreichbar und Maschine getrennt sind unterschiedliche Situationen. Vor jeder künftigen Bedienfunktion die gewünschte Aktion und die Rückmeldung der Maschine getrennt testen.
-
-## Schnelle Änderungen am selben Core2
-
-Optional im Projektordner eine eigene Umgebung für esptool einrichten. Die PlatformIO-Installation bleibt davon unabhängig.
+From `probe/`, optionally create a separate esptool environment.
 
 ```sh
 python3 -m venv .pio/fast
@@ -44,14 +41,12 @@ python3 -m venv .pio/fast
 ./upload.sh PORT
 ```
 
-Der erste Aufruf installiert die gesamte Firmware über PlatformIO. Spätere Aufrufe vergleichen das Anwendungsabbild mit dem letzten erfolgreichen Upload an diesem Port. Bei gleicher Partitionstabelle und gleichem Bootloader überträgt esptool nur geänderte 4-KiB-Sektoren und überprüft das Ergebnis. Der Offset `0x10000` gehört zum hier verwendeten Layout `default_16MB.csv`. Nach einem Gerätewechsel, Änderungen am Layout oder fremder Firmware immer `./upload.sh PORT --full` verwenden. Jeder Neustart benötigt die WLAN-Eingabe erneut.
+The first run installs the full firmware through PlatformIO. Subsequent runs compare the application image with the last successful upload on that port. With an unchanged partition table and bootloader, esptool transfers changed 4 KiB sectors and verifies the result. Offset `0x10000` belongs to the `default_16MB.csv` layout. Use `./upload.sh PORT --full` after swapping boards, changing layouts or installing other firmware. Re-enter Wi-Fi details after restart.
 
-Falls mehrere PlatformIO-Versionen installiert sind, den Pfad explizit setzen, beispielsweise `PIO=~/.platformio/penv/bin/pio ./upload.sh PORT`.
+To select a PlatformIO installation, run `PIO=~/.platformio/penv/bin/pio ./upload.sh PORT`.
 
-## Ergebnis des ersten Hardwaretests
+## Initial hardware observations
 
-Getestet mit dem Core2 v1.3. Die Firmware erkannte 320 × 240 Pixel, Touch und BMI270. Der erste Abruf vom Core2 lieferte HTTP 200 für Weboberfläche und Maschine in 574 und 38 ms. Ein Fingertipp auf den Testknopf löste den zweiten Durchlauf mit 276 und 50 ms aus. Die Maschine blieb in `sleeping / idle`. Das sind Einzelmessungen.
+One Core2 v1.3 reported 320 × 240 pixels, touch and BMI270. The first web UI and machine requests returned HTTP 200 in 574 and 38 ms respectively. A second run triggered by touch took 276 and 50 ms. The machine remained in `sleeping / idle`.
 
-Bei 230400 Baud brauchte der erste Upload mit vorhandenem Build rund 38 s. Der Vergleich einer Änderung der Titelschrift ergab drei geänderte 4-KiB-Sektoren. Ein erneuter Build dieser Änderung dauerte separat rund 6,6 s. Das Skript mit bereits gebauter Änderung einschließlich Prüfung und Neustart brauchte rund 6,8 s. Bei größeren Änderungen können deutlich mehr Sektoren betroffen sein.
-
-Für eine nächste UI-Iteration bietet sich eine gemeinsame Oberfläche mit LVGL für Core2 und SDL am Mac an. Zunächst mit festen Zuständen testen, die Decaid-Antworten getrennt von der Darstellung auswerten. Der aktuelle Stand verwendet M5Unified und M5GFX ohne LVGL. Er implementiert weder Schaltfunktionen noch eine permanente WLAN-Einrichtung.
+With a prebuilt image, the initial upload took about 38 seconds at 230400 baud. Changing the title font affected three 4 KiB sectors. The incremental build took about 6.6 seconds and uploading the prebuilt change with verification and restart took about 6.8 seconds. Larger edits can affect more sectors.

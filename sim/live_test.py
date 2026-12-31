@@ -6,6 +6,9 @@ import json
 import subprocess
 import sys
 import threading
+import tempfile
+import signal
+from pathlib import Path
 import time
 
 state = "sleeping"
@@ -144,6 +147,47 @@ class Handler(BaseHTTPRequestHandler):
 
 with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
     threading.Thread(target=server.serve_forever,daemon=True).start()
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "session.jsonl"
+        state = "idle"
+        with subprocess.Popen([sys.argv[1], "--record", f"127.0.0.1:{server.server_port}", path]) as rec:
+            def wait_for(mode):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and rec.poll() is None:
+                    if path.exists():
+                        lines = path.read_bytes().split(b"\n")[:-1]
+                        rows = [json.loads(line) for line in lines]
+                        if ({"workflow", "scale", "state"} <= {r["kind"] for r in rows}
+                                and sum(r["kind"] == "machine" and r["data"]["state"] == mode
+                                        for r in rows) >= 5):
+                            return
+                    time.sleep(.05)
+                raise AssertionError(f"Missing recorded state {mode}")
+            try:
+                wait_for("idle")
+                state = "espresso"
+                wait_for("espresso")
+                state = "idle"
+                time.sleep(.45)
+            finally:
+                if rec.poll() is None:
+                    rec.send_signal(signal.SIGINT)
+                    try:
+                        rec.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        rec.kill()
+                        raise
+            assert rec.returncode == 0
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        assert rows[-1]["kind"] == "end" and not events
+        assert b"House" not in path.read_bytes()
+        assert all(a["ms"] <= b["ms"] for a,b in zip(rows,rows[1:]))
+        replay = [sys.argv[1], "--replay-test", path]
+        result = subprocess.check_output(replay, timeout=5)
+        assert b"shots=1 finished=1 offline=0" in result, result
+        assert result == subprocess.check_output(replay, timeout=5)
+        assert not events
+    state = "sleeping"
     subprocess.run([sys.argv[1],"--test-live",str(server.server_port)],check=True,timeout=44)
     assert not patches
     assert events == (["/api/v1/machine/state/idle"] + ["/api/v1/workflow"] * 7 + ["/api/v1/scale/tare"] +

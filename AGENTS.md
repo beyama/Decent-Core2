@@ -1,19 +1,48 @@
-# Iterationen am Decent Core2
+# Working on Decent Core2
 
-Arbeite im Projektstamm auf `main`. Der lokale Branch `prototype` bewahrt den Ausgangsstand mit Mac-Prototyp und Verbindungstest. Das Projekt ist eigenständig. `probe/` ist der frühere Verbindungstest und für die UI-Entwicklung entbehrlich.
+Work from the repository root on `main`. Check `git status -sb` before editing and preserve existing work. The local `prototype` branch preserves the original Mac prototype and connection test. The standalone [probe](probe/README.md) is only for that earlier hardware test.
 
-## Schneller Ablauf
+## Language
 
-1. Starte `./dev demo` im Vordergrund mit kurzer Wartezeit im Tool. Das Skript baut inkrementell, führt die Tests aus und lässt das SDL-Fenster zum Ausprobieren offen. Die Demo funktioniert ohne Tablet und USB. Esc schließt das Fenster. Nach Änderungen neu starten. Ein laufendes Fenster zeigt weiterhin den alten Build.
-2. Bearbeite die gemeinsame Oberfläche in `src/ui/ui.cpp`, `live.inc` und `modes.inc`. Beide Plattformen nutzen 320 × 240, dieselben LVGL-Objekte, Ereignisse und Trefferflächen. Den neuen Ablauf über `ui::startLive()` testen. `./dev offline` zeigt die älteren Varianten zum Vergleich.
-3. Ergänze passende Interaktionstests in `sim/main.cpp`. `./dev test` baut und prüft ohne offenes Fenster. `./dev check` prüft zusätzlich den Mac-Client gegen einen lokalen Testserver, baut die Firmware und testet das Core2-Protokoll. Die Testbilder liegen unter `.pio/kitchen-mac/fixture-*.bmp`.
-4. Für den Gerätetest spielt `./dev flash` die Firmware über USB auf. Bei mehreren Geräten den Core2-Port explizit angeben. `./dev status` prüft die serielle Antwort und die Touch-Erkennung. USB kann einen Neustart auslösen. Farben, Schrift, Bedienbarkeit und Berührungen am echten Display prüfen.
-5. Für einen ausdrücklich gewünschten Live-Test öffnet `./dev live` das Mac-Fenster zur echten Maschine. Die Adresse kommt aus dem Argument, dann DECAID_HOST oder lokal aus `.pio/tablet`. Ein Tipp sendet direkt Befehle. Automatisierte Tests bleiben auf Loopback. Den Espresso startet und stoppt der Benutzer an der Maschine.
+Reply in the user's language. Write repository content and GitHub contributions in English, including documentation, code comments, test names, CLI help, commits, issues, replies, PRs and reviews. Translate the intent of German dictation into idiomatic English. Keep literal UI labels, diagnostics and protocol fields accurate when quoting them. Treat UI localization as a separate task.
 
-## Grenzen zwischen den Plattformen
+## Choose a workflow
 
-- `src/ui/decaid.h` definiert die Daten und Befehle. `src/demo.cpp` simuliert sie auf beiden Plattformen. `sim/decaid.mm` spricht auf dem Mac mit Decaid. Auf dem Core2 verwaltet `src/network.cpp` WLAN und Betriebsart, `src/ui/setup.cpp` die Einrichtung und `src/decaid.cpp` die Decaid-Verbindung. Die Demo läuft ohne Netzwerk.
-- `src/ui/weighing.h` enthält die Gewichtserkennung. Bei Änderungen den Test in `sim/weighing_test.cpp` mitpflegen. Beim Abheben kann der Benutzer kurz auf die Waage drücken.
-- `sim/main.cpp` übersetzt Maus und Tastatur, `src/main.cpp` Touch und die drei Sensorflächen. Belegung siehe README.
-- `include/lv_conf.h` konfiguriert LVGL. Der Mac nutzt 32 Bit. Der Core2 nutzt RGB565, einen LVGL-Pool im PSRAM und einen internen Transferpuffer. Bei Übergabe als uint16_t an M5GFX ist setSwapBytes(true) erforderlich. Keine zweite Bytevertauschung im Flush einbauen.
-- `./dev help` listet alle Befehle. Build-Dateien, lokale Adressen und Zugangsdaten aus Git heraushalten.
+| Task | Start here |
+| --- | --- |
+| UI iteration | Run `./dev demo` in the foreground with a short tool wait. Leave the window open for the user. Esc closes it. Restart after edits to load the new build. Use `ui::startLive()` for the shared flow. `./dev offline` is for legacy comparisons. |
+| Shot graph, timing or missing data | Follow the [recording and replay guide](README.md#record-and-replay-shots). Start with an existing local file or a synthetic case in `sim/replay_test.py`. |
+| Joint recording session | When agreed with the user, run `./dev record`. Wait for the first machine frame, capture idle time before and after the shot, then stop with Ctrl+C. The user starts and stops the shot. Verify the file with `./dev replay-test FILE`. |
+| Live control | Only run `./dev live` when explicitly requested. Taps send commands immediately. Automated network tests use loopback only. |
+| Hardware validation | `./dev flash [PORT]` replaces firmware. Specify the Core2 port if several devices are attached. `./dev status [PORT]` checks serial and touch support. USB may reset the board. Verify colors, text, touch targets and gestures on the display. |
+
+Keep recordings, build output, local addresses and credentials out of Git. Use `./dev help` for command syntax.
+
+## Reproduce and verify
+
+1. Read the relevant issue and its comments. Identify the observable failure and expected behavior. For a regression, reproduce it in a focused test before fixing it.
+2. For graph changes compare the same recording and timestamp before and after. Save the first image separately because the second run overwrites it. Replay counts page transitions. Inspect the trace itself for gaps. The Mac cannot observe a Core2-only Wi-Fi outage.
+3. For tablet behavior, check [Streamline shot boundaries](https://github.com/decentespresso/streamline-js/blob/cb1b3faf3c74be37e940cb005cf06a0220c5c14c/src/modules/app.js#L1098-L1154), [chart timing](https://github.com/decentespresso/streamline-js/blob/cb1b3faf3c74be37e940cb005cf06a0220c5c14c/src/modules/chart.js#L841-L910) and [Decaid shot states](https://github.com/decentespresso/decaid/blob/f7c967c5f70b6401306eb026bd15fd024b9709b2/lib/src/controllers/shot_sequencer.dart#L580-L691). These are pinned references. Compare against the installed version and observed frames.
+4. Run `./dev test` for headless Mac tests. Use `./dev check` for integration changes and full verification. It adds the loopback client and recorder tests, firmware build and Core2 protocol tests. Report what passed, what remains unverified and whether hardware was involved.
+
+## Where to change code
+
+- Shared 320 × 240 LVGL widgets, events and hit targets live in `src/ui/ui.cpp`, `live.inc`, `modes.inc` and `controls.inc`. Test interactions in `sim/main.cpp`. Mouse and keyboard enter there, touch and sensor buttons in `src/main.cpp`.
+- Pair `src/ui/weighing.h` with `sim/weighing_test.cpp`. Gripping the cup can briefly increase the load before lift-off.
+- `src/ui/decaid.h` defines snapshots and commands. `src/demo.cpp` simulates both platforms without network access. The Mac client uses `sim/decaid.mm` and `sim/session*.inc`. Test it in `sim/live_test.py`.
+- On Core2, `src/network.cpp` owns Wi-Fi and mode selection, `src/ui/setup.cpp` owns setup, and `src/decaid.cpp` handles Decaid. Pair `src/protocol.h` with `sim/protocol_test.cpp`.
+- `include/lv_conf.h` selects 32-bit color on Mac and RGB565 on Core2. Keep the LVGL pool in PSRAM and the transfer buffer in internal RAM. For uint16_t transfers to M5GFX, use `setSwapBytes(true)` exactly once. Avoid a second swap in the flush callback.
+
+## Agent skills
+
+### Issue tracker
+
+For specs, tickets, dependencies and publication, follow [GitHub Issues](docs/agents/issue-tracker.md) for `beyama/Decent-Core2`.
+
+### Triage labels
+
+For triage and assignment, use the [five label roles](docs/agents/triage-labels.md).
+
+### Domain docs
+
+For terminology and architecture decisions, follow the [single-context layout](docs/agents/domain.md) shared by Mac and Core2.
