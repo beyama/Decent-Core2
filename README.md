@@ -97,7 +97,8 @@ USB power keeps the Core2 running with its backlight off. On battery, the final 
 
 ## Development
 
-- `./dev test` runs the headless simulator tests. `./dev check` also exercises the Mac client against a loopback server, builds firmware and tests the Core2 protocol.
+- `./dev test` runs the headless demo, Wi-Fi setup and weighing tests. `./dev check` adds the firmware build and Core2 protocol tests. On macOS, the suite also covers the legacy simulator, replay and the Decaid client and recorder on loopback.
+- [CI](.github/workflows/ci.yml) runs `./dev check` on Ubuntu 24.04. To use a registered Ubuntu runner for trusted builds on main, set the repository variable `RUNNER` to its label. Pull requests use GitHub-hosted runners. Run the full suite locally on macOS for Mac client changes.
 - `./dev offline` opens earlier designs. `./dev live TABLET_IP` opens the [Mac client](sim/README.md#live-control) with direct machine controls.
 - See [AGENTS.md](AGENTS.md) for the development workflow and `./dev help` for all commands. Write contributions and issues in English.
 

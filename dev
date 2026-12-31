@@ -15,8 +15,8 @@ usage() {
 ./dev replay FILE            Play a recording offline on Mac
 ./dev replay-test FILE [MS]  Trace UI transitions or save an image at MS
 ./dev live [IP:PORT]         Control the real machine (taps send commands)
-./dev test                   Build and run headless Mac tests
-./dev check                  Also test loopback, firmware build and protocol
+./dev test                   Run headless tests for this platform
+./dev check                  Also build firmware and test protocol (+ Mac loopback)
 ./dev build                  Build Core2 firmware only
 ./dev flash [PORT] [--full]  Replace Core2 firmware over USB
 ./dev status [PORT]          Check touch and firmware over USB
@@ -42,7 +42,11 @@ case "$cmd" in
             test) exec ./sim/run.sh --test ;;
             check)
                 ./sim/run.sh --test
-                (cd .pio/kitchen-mac && python3 ../../sim/live_test.py ./kitchen)
+                if [ "$(uname -s)" = Darwin ]; then
+                    (cd .pio/kitchen-mac && python3 ../../sim/live_test.py ./kitchen)
+                else
+                    echo "Skipping the macOS Decaid client, recorder and replay tests."
+                fi
                 "$PIO" run -e core2
                 c++ -std=c++17 -Isrc -Isrc/ui -I.pio/libdeps/core2/ArduinoJson/src sim/protocol_test.cpp -o .pio/protocol-test
                 exec .pio/protocol-test ;;
