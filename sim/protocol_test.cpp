@@ -32,6 +32,17 @@ int main(int argc,char** argv) {
         }
         return 0;
     }
+    Snapshot scale;
+    scale.scaleStatus(true);
+    assert(scale.scaleConnected && !scale.scale && !scale.samples);
+    scale.scaleSample(17.2);
+    assert(scale.scale && scale.grams==17.2 && scale.samples==1);
+    scale.expireScale(2001);
+    assert(scale.scaleConnected && !scale.scale && std::isnan(scale.grams) && !scale.scaleLosses);
+    scale.scaleSample(0);
+    assert(scale.scale && scale.grams==0 && scale.samples==2);
+    scale.scaleStatus(false);
+    assert(!scale.scale && !scale.scaleConnected && scale.scaleLosses==1);
     std::istringstream rows(R"([{"id":"profile:stock","profile":{"title":"Adaptive v2"},"isDefault":true},
       {"id":"profile:custom","profile":{"title":"Adaptive v2","target_weight":36,"steps":[]}},
       {"id":"profile:test","profile":{"title":"TurboTurbo"}},{"id":"../","profile":{"title":"Bad"}}])");
@@ -48,11 +59,36 @@ int main(int argc,char** argv) {
     s.favorites.clear();
     assert(profileOrder(s)==std::vector<int>({0,1,2}));
     std::istringstream recipe(R"({"profileHash":"active","profile":{"title":"House","steps":[]},
-      "context":{"targetDoseWeight":16,"targetYield":32},"steamSettings":{"flow":2.4}})");
+      "context":{"targetDoseWeight":16,"targetYield":32},"steamSettings":{"flow":2.4},"rinseData":{"duration":5,"flow":6}})");
     auto doc=parse("workflow",recipe);
     workflow(s,doc.as<Json>());
     assert(s.workflow && s.dose==16 && s.target==32 && s.steamFlow==24 && s.waterTemp==-1);
+    assert(s.rinseTime==5);
+    assert(needMachinePoll(s,0,0,false));
+    s.frames=1;
+    s.state="idle";
+    assert(!needMachinePoll(s,1199,3000,true));
+    assert(needMachinePoll(s,1200,3000,true));
+    assert(!needMachinePoll(s,5000,900,true));
     JsonDocument body;
+    Command rinse{Action::RinseTime,-1,0,0,6};
+    assert(rinse.allowed(s));
+    assert(std::string(rinse.patch(body,{}))=="workflow");
+    assert(body.size()==1 && body["rinseData"].size()==1 && body["rinseData"]["duration"]==6);
+    WorkflowChange check{Action::RinseTime,-1,0,0,6};
+    assert(!check.confirmed(s,s));
+    Snapshot reply=s;
+    reply.rinseTime=6;
+    assert(check.confirmed(reply,s));
+    rinse.value=61;
+    assert(!rinse.allowed(s));
+    rinse.value=0;
+    assert(!rinse.allowed(s));
+    rinse.value=6;
+    s.state="flush";
+    assert(!rinse.allowed(s));
+    s.state.clear();
+    body.clear();
     Command c{Action::Apply,-1,185,370};
     assert(!c.allowed(s));
     s.state="idle";

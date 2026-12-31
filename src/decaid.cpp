@@ -19,6 +19,7 @@ std::mutex guard;
 using Lock=std::lock_guard<std::mutex>;
 Snapshot data;
 uint32_t machineAt,streamAt,scaleAt,workflowAt;
+unsigned scaleRevision=0;
 QueueHandle_t commands;
 struct Audit {
     unsigned generation=0;
@@ -64,7 +65,7 @@ struct Session {
         if(client) esp_http_client_cleanup(client);
         client=nullptr;
     }
-    int request(const std::string& path,JsonDocument& result,const char* put=nullptr) {
+    int request(const std::string& path,JsonDocument& result,const char* put=nullptr,int timeout=2500) {
         result.clear();
         size=0;
         if(!buffer) buffer=static_cast<char*>(ps_malloc(limit));
@@ -75,7 +76,7 @@ struct Session {
         if(!client) {
             esp_http_client_config_t config{};
             config.url=url.c_str();
-            config.timeout_ms=2500;
+            config.timeout_ms=timeout;
             config.disable_auto_redirect=true;
             config.event_handler=receive;
             config.user_data=this;
@@ -125,7 +126,13 @@ bool catalogGet(const std::string& path,JsonDocument& result) {
 void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
     bool scale=arg!=nullptr;
     if(type==WEBSOCKET_EVENT_DISCONNECTED || type==WEBSOCKET_EVENT_CLOSED) {
-        if(scale) {Lock lock(guard); data.scale=false; ++data.scaleLosses;}
+        if(scale) {
+            Lock lock(guard);
+            // The socket to Decaid is not the Bluetooth link to the scale.
+            data.scale=false;
+            data.grams=NAN;
+            ++scaleRevision;
+        }
         return;
     }
     if(type!=WEBSOCKET_EVENT_DATA) return;
@@ -138,19 +145,18 @@ void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
         if(doc["state"].isNull()) return;
         machine(data,doc.as<Json>());
         streamAt=machineAt=millis();
+        data.error.clear();
         ++data.frames;
-    } else if(doc["status"]=="disconnected") {
-        data.scale=false;
-        ++data.scaleLosses;
-    } else if(doc["weight"].is<double>()) {
-        if(data.scale && millis()-scaleAt>2000) ++data.scaleLosses;
-        data.scale=true;
-        data.grams=doc["weight"].as<double>();
-        ++data.samples;
-        scaleAt=millis();
+    } else {
+        ++scaleRevision;
+        if(doc["status"]=="disconnected") data.scaleStatus(false);
+        else if(doc["weight"].is<double>()) {
+            data.scaleSample(doc["weight"].as<double>());
+            scaleAt=millis();
+        } else if(doc["status"]=="connected") data.scaleStatus(true);
     }
 }
-void stream(bool scale) {
+esp_websocket_client_handle_t stream(bool scale) {
     esp_websocket_client_config_t config{};
     config.host=host.c_str();
     config.port=8080;
@@ -159,9 +165,13 @@ void stream(bool scale) {
     config.buffer_size=2048;
     config.task_stack=6144;
     auto socket=esp_websocket_client_init(&config);
-    if(!socket) return;
-    esp_websocket_register_events(socket,WEBSOCKET_EVENT_ANY,event,scale?&data:nullptr);
-    esp_websocket_client_start(socket);
+    if(!socket) return nullptr;
+    if(esp_websocket_register_events(socket,WEBSOCKET_EVENT_ANY,event,scale?&data:nullptr)!=ESP_OK ||
+       esp_websocket_client_start(socket)!=ESP_OK) {
+        esp_websocket_client_destroy(socket);
+        return nullptr;
+    }
+    return socket;
 }
 void pollWorkflow(JsonDocument& doc) {
     unsigned before;
@@ -183,9 +193,37 @@ void pollWorkflow(JsonDocument& doc) {
     workflow(data,doc.as<Json>());
     workflowAt=millis();
 }
+// Only probe when samples stop. Never count an HTTP reply as a measurement.
+void checkScale(esp_websocket_client_handle_t &socket) {
+    static Session info;
+    static uint32_t restarted=0;
+    unsigned before;
+    {
+        Lock lock(guard);
+        if(data.scale && millis()-scaleAt<=2000) return;
+        before=scaleRevision;
+    }
+    JsonDocument doc(&ram);
+    int code=info.request("scale/info",doc,nullptr,1200);
+    {
+        Lock lock(guard);
+        if(before!=scaleRevision || !WiFi.isConnected()) return;
+        if(code==503) data.scaleStatus(false);
+        if(code!=200) return;
+        data.scaleStatus(true);
+        // Renew a stuck subscription without re-sending a tare or changing
+        // the connection to the espresso machine.
+        if(socket && (millis()-scaleAt<15000 || millis()-restarted<30000)) return;
+        restarted=millis();
+    }
+    if(socket) esp_websocket_client_destroy(socket);
+    socket=stream(true);
+}
+
 // A full index can take several seconds on the Core2. It must not hold
 // up machine or workflow polling, even during startup or reconnection.
 void catalogWorker(void*) {
+    auto scaleSocket=stream(true);
     bool retry=true;
     for(;;) {
         if(!WiFi.isConnected()) {
@@ -216,7 +254,10 @@ void catalogWorker(void*) {
                 retry=false;
             }
         }
-        delay(15000);
+        for(int i=0;i<3 && WiFi.isConnected();i++) {
+            delay(5000);
+            if(WiFi.isConnected()) checkScale(scaleSocket);
+        }
     }
 }
 bool allowed(const Command& c) {
@@ -316,9 +357,44 @@ void commandWorker(void*) {
         data.pending=false;
     }
 }
+// Keep machine freshness independent of slow workflow and shot requests.
+// Only retry this read-only endpoint. Commands are never replayed.
+void stateWorker(void*) {
+    Session status;
+    JsonDocument doc(&ram);
+    uint32_t lastRequest=0;
+    for(;;) {
+        delay(150);
+        if(!WiFi.isConnected()) {
+            status.reset();
+            lastRequest=0;
+            continue;
+        }
+        unsigned frames;
+        {
+            Lock lock(guard);
+            if(!needMachinePoll(data, millis()-streamAt,millis()-lastRequest,lastRequest!=0)) continue;
+            frames=data.frames;
+        }
+        lastRequest=millis();
+        int code=status.request("machine/state",doc,nullptr,1200);
+        Lock lock(guard);
+        if(!WiFi.isConnected() || data.frames!=frames) continue;
+        auto state=doc["state"].as<Json>();
+        const char* name=state["state"] | (state | "");
+        if(code==200 && *name) {
+            machine(data,doc.as<Json>());
+            machineAt=millis();
+            data.error.clear();
+            ++data.statePolls;
+        } else {
+            ++data.stateFailures;
+            data.error=code<=0?"Keine Antwort von Decaid":code==500?"Getrennt":"Keine Maschinendaten";
+        }
+    }
+}
 void worker(void*) {
     stream(false);
-    stream(true);
     uint32_t poll=0;
     JsonDocument doc(&ram);
     for(;;) {
@@ -328,29 +404,13 @@ void worker(void*) {
             poll=0;
             Lock lock(guard);
             data.state.clear();
-            data.scale=data.workflow=false;
+            data.scaleStatus(false);
+            data.workflow=false;
             continue;
         }
         checkShot();
         if(poll && millis()-poll<2000) continue;
         poll=millis();
-        bool needState;
-        {
-            Lock lock(guard);
-            needState=data.state.empty() || !data.frames || millis()-streamAt>1500;
-        }
-        if(needState) {
-            int code=background.request("machine/state",doc);
-            Lock lock(guard);
-            if(code==200 && (!data.frames || millis()-streamAt>1500) &&
-               (doc["state"].is<const char*>() || doc["state"]["state"].is<const char*>())) {
-                machine(data,doc.as<Json>());
-                machineAt=millis();
-            }
-            data.error=code<=0?"Keine Antwort von Decaid":code==500?"Getrennt":"Keine Maschinendaten";
-        }
-        // The workflow is independent of the status endpoint. A missed
-        // fallback GET must never suppress a successful workflow refresh.
         pollWorkflow(doc);
     }
 }
@@ -365,6 +425,8 @@ bool connect(const char* address) {
         return false;
     static TaskHandle_t reader=nullptr;
     if(!reader && xTaskCreate(worker,"decaid",10240,nullptr,1,&reader)!=pdPASS) return false;
+    static TaskHandle_t status=nullptr;
+    if(!status && xTaskCreate(stateWorker,"state",6144,nullptr,1,&status)!=pdPASS) return false;
     return xTaskCreate(catalogWorker,"profiles",8192,nullptr,1,nullptr)==pdPASS;
 }
 void send(Action a,int i,int d,int t,int v) {
@@ -385,6 +447,7 @@ Snapshot read() {
     Lock lock(guard);
     Snapshot s=data;
     auto now=millis();
+    s.machineAge=now-machineAt;
     s.battery=network::batteryLevel();
     s.wifi=WiFi.isConnected();
     if(!s.wifi) s.error="WLAN getrennt";
@@ -392,7 +455,8 @@ Snapshot read() {
     if(s.wifi && s.state.empty() && s.workflow && now-workflowAt<=6000 &&
        s.error!="Getrennt") s.error="Keine Maschinendaten";
     if(!data.frames || now-streamAt>1000) s.pressure=s.flow=s.temperature=s.steamTemperature=s.mixTarget=NAN;
-    if(!s.wifi || now-scaleAt>2000) s.scale=false;
+    s.expireScale(now-scaleAt);
+    if(!s.wifi) s.scaleStatus(false);
     if(!s.wifi || now-workflowAt>6000) s.workflow=false;
     return s;
 }

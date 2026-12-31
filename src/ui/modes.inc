@@ -11,9 +11,11 @@ constexpr Field fields[]={
     {A::WaterTemp,&decaid::Snapshot::waterTemp,50,95,1,"Zieltemperatur"},
     {A::WaterVolume,&decaid::Snapshot::waterVolume,1,250,10,"Wassermenge"},
     {A::SteamFlow,&decaid::Snapshot::steamFlow,4,25,1,"Dampffluss"},
-    {A::SteamTime,&decaid::Snapshot::steamTime,1,255,5,"Zeitlimit"}
+    {A::SteamTime,&decaid::Snapshot::steamTime,1,255,5,"Zeitlimit"},
+    {A::RinseTime,&decaid::Snapshot::rinseTime,1,60,1,"Spueldauer"}
 };
-int desired[4]={-1,-1,-1,-1};
+constexpr int fieldCount=sizeof fields/sizeof fields[0];
+int desired[fieldCount]={-1,-1,-1,-1,-1};
 int inflight=-1, sent=-1, initialVolume=-1;
 uint32_t started=0, touched=0, feedbackAt=0;
 std::string feedback;
@@ -59,10 +61,10 @@ void sync() {
     }
     if(!changes.empty() || applying) return;
     if(!queued() || device.pending || inflight>=0 || lv_tick_elaps(touched)<250) return;
-    for(int i=0;i<4;i++) {
+    for(int i=0;i<fieldCount;i++) {
         if(desired[i]<0) continue;
         if(!device.workflow || conflict ||
-           (!preparing() && operation()!=(i<2 ? S::Water : S::Steam))) {
+           (!preparing() && (i==4 || operation()!=(i<2 ? S::Water : S::Steam)))) {
             clearQueue();
             feedback="Nicht gesendet";
             feedbackAt=lv_tick_get();
@@ -101,7 +103,7 @@ void open(S page) {
     change(page);
 }
 void stepButton(int i,int x,int y,int direction) {
-    static int ids[]={-1,1,-2,2,-3,3,-4,4};
+    static int ids[]={-1,1,-2,2,-3,3,-4,4,-5,5};
     auto b=key(x,y,59,58,direction<0?LV_SYMBOL_MINUS:LV_SYMBOL_PLUS,[](lv_event_t *event){
         int id=*static_cast<int*>(lv_obj_get_user_data(lv_event_get_target_obj(event)));
         adjustField(std::abs(id)-1,id>0?1:-1);
@@ -112,7 +114,7 @@ void drawPage() {
     bool water=current==S::Water;
     const unsigned color=water ? blue : amber;
     const char *title=water ? "Wasser" : current==S::Steam ? "Dampf" : "Spuelen";
-    if(current==S::Flush) {
+    if(current==S::Flush && active) {
         label(screen,device.state=="steamRinse"?"Dampfreinigung":"Spuelen",&lv_font_montserrat_24,blue,LV_ALIGN_TOP_MID,0,28);
         elapsed=label(screen,"",&lv_font_montserrat_40,white,LV_ALIGN_CENTER,0,-10);
         reading=label(screen,"",&lv_font_montserrat_20,muted,LV_ALIGN_TOP_MID,0,167);
@@ -129,9 +131,10 @@ void drawPage() {
         textAt(title,76,15,color,&lv_font_montserrat_20);
         label(screen,"Vorgabe",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_RIGHT,-12,21);
     }
-    for(int row=0;row<2;row++) {
-        int i=(water?0:2)+row;
-        int y=63+row*71;
+    bool rinse=current==S::Flush;
+    for(int row=0;row<(rinse?1:2);row++) {
+        int i=(rinse?4:water?0:2)+row;
+        int y=rinse?91:63+row*71;
         stepButton(i,10,y,-1);
         stepButton(i,251,y,1);
         const char *name=active && i==1 ? "Menge danach" : fields[i].name;
@@ -162,8 +165,9 @@ void refresh() {
         }
         lv_label_set_text(reading,buf);
     }
-    for(int row=0;row<2;row++) {
-        int i=(current==S::Water?0:2)+row;
+    bool rinse=current==S::Flush;
+    for(int row=0;row<(rinse?1:2);row++) {
+        int i=(rinse?4:current==S::Water?0:2)+row;
         int v=desired[i]>=0 ? desired[i] : device.*(fields[i].member);
         if(!device.workflow || v<0) snprintf(buf,sizeof buf,"--");
         else if(i==2) snprintf(buf,sizeof buf,"%.1f ml/s",v/10.);
@@ -174,6 +178,7 @@ void refresh() {
     const char *hint=active && current==S::Water ? "Menge ab naechstem Bezug" : "";
     if(!feedback.empty() && lv_tick_elaps(feedbackAt)<2500) hint=feedback.c_str();
     if(queued() || inflight>=0) hint="Warte auf Decaid ...";
+    if(rinse && device.rinseTime<0) hint="Keine Spueldauer von Decaid";
     if(!device.workflow) hint="Keine Einstellungen";
     lv_label_set_text(status,hint);
 }

@@ -14,6 +14,28 @@ int main() {
         while(count--) w.sample(now+=100,value);
     };
     w.phase=W::Zero;
+    // A quiet tared cup can sit for a long time before any beans arrive.
+    feed(0,2);
+    now+=3200;
+    feed(0,1);
+    REQUIRE(w.phase==W::Zero);
+    feed(0,3);
+    REQUIRE(w.phase==W::Filling);
+    feed(-1.3,12);
+    feed(0,150);
+    REQUIRE(w.phase==W::Filling && !w.dose);
+    feed(12,4);
+    now+=18000;
+    feed(12,3);
+    REQUIRE(w.phase==W::Filling && !w.dose);
+    feed(0,4);
+    feed(18.2,10);
+    REQUIRE(w.phase==W::Stable && w.dose==182);
+    feed(37,2);
+    feed(-40,4);
+    REQUIRE(w.phase==W::Finished && w.dose==182);
+    w=W(now);
+    w.phase=W::Zero;
     feed(53,10);
     REQUIRE(w.phase==W::Zero);
     feed(0,5);

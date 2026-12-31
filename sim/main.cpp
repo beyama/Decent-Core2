@@ -37,6 +37,14 @@ void init() {
 }
 
 void press(bool pressed) {
+#ifdef CORE2_DEMO
+    static bool consumed=false;
+    if(pressed && !down) consumed=!ui::wakeInput(false,pointer.y);
+    if(consumed) {
+        if(!pressed) consumed=false;
+        return;
+    }
+#endif
     down = pressed;
     lv_indev_read(touch);
     ui::update();
@@ -126,11 +134,47 @@ int testSetup() {
     tap(270,20);
     return last==A::Demo ? 0 : 5;
 }
+void swipe(int from,int to) {
+    advance(50);
+    pointer={160,from};
+    press(true);
+    advance(50);
+    pointer.y=to;
+    press(true);
+    advance(50);
+    press(false);
+}
+
 int testDemo() {
     using S=ui::State;
     init();
     ui::startLive();
     if(ui::state()!=S::Sleep) return 1;
+    demo::scaleAvailable(false);
+    advance(150);
+    capture("fixture-sleep-no-scale.bmp");
+    if((pixels[18*W+16]&0xffffff)!=0xff4949) return 51;
+    advance(121000);
+    if(ui::brightness()!=0) return 52;
+    swipe(4,180);
+    advance(260);
+    if(ui::panelHeight()!=240 || decaid::read().state!="sleeping") return 53;
+    tap(240,80);
+    tap(40,128);
+    if(ui::brightness()!=90 || ui::state()!=S::Sleep) return 54;
+    tap(280,128);
+    tap(30,26);
+    tap(70,80);
+    advance(150);
+    if(ui::state()!=S::Profiles) return 55;
+    tap(30,26);
+    demo::scaleAvailable(true);
+    advance(150);
+    capture("fixture-sleep-scale.bmp");
+    if((pixels[18*W+16]&0xffffff)!=0x86e5b3) return 56;
+    swipe(4,115);
+    advance(260);
+    if(ui::panelHeight()!=0 || ui::state()!=S::Sleep || decaid::read().state!="sleeping") return 57;
     tap(160,115);
     advance(3100);
     if(ui::state()!=S::Ready) return 2;
@@ -139,6 +183,114 @@ int testDemo() {
     tap(160,115);
     advance(3100);
     if(ui::state()!=S::Ready) return 20;
+    demo::power(80);
+    advance(110);
+    capture("fixture-stop-ratio.bmp");
+    swipe(5,85);
+    if(ui::panelHeight()!=80) return 22;
+    advance(260);
+    if(ui::panelHeight()!=0) return 23;
+    swipe(5,156);
+    demo::power(79);
+    advance(70);
+    if(ui::panelHeight()<=151 || ui::panelHeight()>=240) return 24;
+    advance(220);
+    if(ui::panelHeight()!=240 || ui::state()!=S::Ready) return 25;
+    capture("fixture-controls.bmp");
+    const char *settings="fixture-demo-settings.txt";
+    std::remove(settings);
+    ui::loadDemoSettings(settings);
+    tap(70,190);
+    capture("fixture-advanced.bmp");
+    tap(160,83);
+    capture("fixture-energy.bmp");
+    tap(145,80);   // dim after 15 seconds
+    tap(145,132);  // blank after one minute
+    tap(145,184);  // shut down after 30 minutes
+    for(int i=0;i<5;i++) tap(145,132); // cannot blank before or at dim
+    tap(285,132);
+    tap(285,132);
+    tap(32,26);
+    tap(32,26);
+    tap(282,22);
+    advance(300);
+    if(decaid::read().target!=32 || ui::brightness()!=100) return 41;
+    advance(15000);
+    if(ui::brightness()!=25) return 42;
+    advance(45000);
+    if(ui::brightness()!=0 || ui::powerOffDue()) return 43;
+    tap(290,200);
+    if(ui::state()!=S::Ready || ui::brightness()!=100 || decaid::read().state!="idle") return 44;
+    advance(1800000);
+    if(!ui::powerOffDue()) return 45;
+    tap(160,60);
+    if(!ui::powerOffDue() || ui::state()!=S::Ready) return 46;
+    ui::wakeInput(true);
+    if(ui::powerOffDue() || ui::brightness()!=100) return 47;
+    swipe(10,180);
+    advance(260);
+    tap(245,90);
+    tap(38,128);
+    if(ui::brightness()!=90) return 26;
+    capture("fixture-brightness.bmp");
+    ui::loadDemoSettings(settings);
+    if(ui::brightness()!=90) return 48;
+    for(int i=0;i<9;i++) tap(38,128);
+    if(ui::brightness()!=10) return 39;
+    tap(277,128);
+    if(ui::brightness()!=20) return 40;
+    for(int i=0;i<9;i++) tap(277,128);
+    tap(30,26);
+    swipe(221,35);
+    advance(260);
+    if(ui::panelHeight()!=0 || ui::brightness()!=100) return 27;
+    swipe(12,190);
+    advance(260);
+    const char *testPath="fixture-demo-favorites.txt";
+    std::remove(testPath);
+    ui::loadFavorites(testPath);
+    tap(75,80);
+    if(ui::state()!=S::Profiles) return 28;
+    tap(280,25);
+    tap(130,85);
+    capture("fixture-favorites.bmp");
+    ui::loadFavorites(testPath);
+    tap(30,20);
+    tap(150,60);
+    tap(140,90);
+    advance(150);
+    if(decaid::read().hash!="classic") return 29;
+    tap(62,115);
+    advance(300);
+    tap(240,25);
+    tap(35,140);
+    capture("fixture-manual.bmp");
+    pointer={280,84};
+    press(true);
+    for(int i=0;i<7;i++) advance(100);
+    press(false);
+    advance(120);
+    tap(150,200);
+    advance(150);
+    if(decaid::read().dose<9 || decaid::read().dose>10) return 30;
+    tap(220,120);
+    tap(240,25); // Gramm
+    tap(280,85); // 32.1 g, not exactly representable as a tenth of a ratio
+    tap(150,200);
+    advance(150);
+    if(decaid::read().target!=32.1) return 49;
+    tap(220,120);
+    tap(240,25);
+    tap(150,200);
+    advance(150);
+    if(decaid::read().target!=32.1) return 50;
+    tap(220,120);
+    tap(132,144); // 1 : 2.5 directly, even after saving a fixed weight
+    capture("fixture-ratio.bmp");
+    tap(150,200);
+    advance(150);
+    auto result=decaid::read();
+    if(std::abs(result.target-result.dose*2.5)>0.051) return 31;
     demo::workflowAvailable(false);
     advance(110);
     tap(160,60);
@@ -161,11 +313,73 @@ int testDemo() {
     tap(63,5);
     if(ui::state()!=S::Ready) return 17;
     tap(60,120);
-    if(ui::state()!=S::Weigh) return 18;
+    if(ui::state()!=S::Ready) return 18;
     tap(60,120);
     if(ui::state()!=S::AutoWeigh) return 3;
     for(int i=0;i<60;i++) advance(100);
     if(ui::state()!=S::Ready || decaid::read().dose!=16) return 4;
+    // A user already on the scale can double-tap the reading.
+    tap(70,120);
+    advance(600);
+    demo::press(demo::Right);
+    advance(120);
+    capture("fixture-scale-demo.bmp");
+    tap(160,115);
+    if(ui::state()!=S::Weigh || decaid::read().grams!=-40) return 33;
+    tap(160,115);
+    if(ui::state()!=S::AutoWeigh || decaid::read().grams!=0) return 34;
+    // No new data for a while after tara, then a long pause while fetching beans.
+    demo::pauseScale(true);
+    advance(9000);
+    if(ui::state()!=S::AutoWeigh) return 63;
+    demo::pauseScale(false);
+    for(int i=0;i<6;i++) advance(100);
+    demo::press(demo::Right);
+    for(int i=0;i<10;i++) advance(100);
+    if(ui::state()!=S::AutoWeigh) return 64;
+    demo::pauseScale(true);
+    advance(22000);
+    capture("fixture-quiet-scale.bmp");
+    if(ui::state()!=S::AutoWeigh || decaid::read().dose!=16 ||
+       (pixels[18*W+16]&0xffffff)!=0xffbb72) return 65;
+    demo::pauseScale(false);
+    demo::press(demo::Center);
+    for(int i=0;i<10;i++) advance(100);
+    if(ui::state()!=S::AutoWeigh || decaid::read().dose!=16) return 35;
+    capture("fixture-lift.bmp");
+    demo::press(demo::Right);
+    for(int i=0;i<6;i++) advance(100);
+    if(ui::state()!=S::Ready || decaid::read().dose!=18 || decaid::read().target!=45) return 36;
+    capture("fixture-stop-weighed.bmp");
+    // Second touch begins within the double-tap window and ends later.
+    tap(75,115);
+    advance(330);
+    pointer={78,118};
+    press(true);
+    advance(120);
+    press(false);
+    if(ui::state()!=S::AutoWeigh) return 37;
+    tap(150,205);
+    if(ui::state()!=S::Ready || decaid::read().dose!=18) return 38;
+    swipe(4,190);
+    advance(260);
+    tap(80,135);
+    if(ui::state()!=S::Steam) return 58;
+    tap(30,26);
+    swipe(4,190);
+    advance(260);
+    tap(230,135);
+    if(ui::state()!=S::Flush || decaid::read().state!="idle") return 59;
+    tap(280,119);
+    advance(350);
+    advance(120);
+    if(decaid::read().rinseTime!=6 || decaid::read().state!="idle") return 60;
+    capture("fixture-rinse-settings.bmp");
+    demo::press(demo::Center);
+    advance(200);
+    if(decaid::read().state!="flush") return 61;
+    advance(6000);
+    if(ui::state()!=S::Ready) return 62;
     tap(60,200);
     if(ui::state()!=S::Water) return 5;
     demo::press(demo::Center);
@@ -181,8 +395,11 @@ int testDemo() {
     demo::press(demo::Center);
     advance(200);
     if(ui::state()!=S::Shot) return 8;
-    advance(24000);
-    return ui::state()==S::Done ? 0 : 9;
+    advance(28000); // 4 s preinfusion plus 45 g at 2 g/s
+    if(ui::state()!=S::Done) return 9;
+    tap(160,205);
+    swipe(237,130);
+    return ui::state()==S::Done ? 0 : 32;
 }
 #else
 int test(bool save) {
@@ -455,6 +672,9 @@ int main(int argc, char **argv) {
         if(!waitFor([](auto d){return d.scale;})) return 16;
         if(!waitFor([](auto d){return d.state=="idle" && ui::state()==ui::State::Ready;})) return 36;
         capture("fixture-awake.bmp");
+        if(decaid::read().rinseTime!=5) return 37;
+        decaid::send(decaid::Action::RinseTime,-1,0,0,6);
+        if(!waitFor([](auto d){return d.rinseTime==6 && !d.pending;})) return 38;
         tap(61,205);
         capture("fixture-water-preset.bmp");
         tap(280,95);
@@ -558,6 +778,13 @@ int main(int argc, char **argv) {
         SDL_TEXTUREACCESS_STREAMING,W,H) : nullptr;
     if (!texture) return SDL_Log("%s",SDL_GetError()), 1;
     SDL_RenderSetLogicalSize(renderer,W,H);
+#ifdef CORE2_DEMO
+    if (auto base = SDL_GetBasePath()) {
+        ui::loadDemoSettings((std::string(base)+"demo-settings.txt").c_str());
+        ui::loadFavorites((std::string(base)+"demo-favorites.txt").c_str());
+        SDL_free(base);
+    }
+#endif
     if (!live) if (auto base = SDL_GetBasePath()) {
         ui::history((std::string(base)+"last-recipe.txt").c_str());
         SDL_free(base);
@@ -579,7 +806,9 @@ int main(int argc, char **argv) {
             if (e.type == SDL_KEYDOWN && !down) {
                 auto k = e.key.keysym.sym;
 #ifdef CORE2_DEMO
-                if (!e.key.repeat && k>=SDLK_a && k<=SDLK_c) demo::press(demo::Button(k-SDLK_a));
+                if(!e.key.repeat && k==SDLK_p) ui::wakeInput(true);
+                if(!e.key.repeat && k>=SDLK_a && k<=SDLK_c && ui::wakeInput())
+                    demo::press(demo::Button(k-SDLK_a));
 #endif
                 if (live && k!=SDLK_ESCAPE && k!=SDLK_0) continue;
                 if (!e.key.repeat && k == SDLK_f) ui::selectMorning(true);
@@ -599,7 +828,21 @@ int main(int argc, char **argv) {
                 press(e.type == SDL_MOUSEBUTTONDOWN);
             }
         }
+#ifdef CORE2_DEMO
+        static int previousLight=-1;
+        int light=ui::powerOffDue()?-1:ui::brightness();
+        if(light!=previousLight) {
+            SDL_SetWindowTitle(window,light<0?"M5 aus  |  P zum Einschalten":
+                                      light==0?"Display aus  |  Zum Aufwecken tippen":title);
+            dirty=true;
+            previousLight=light;
+        }
+#endif
         if (dirty) {
+#ifdef CORE2_DEMO
+            auto level=Uint8(ui::brightness()*255/100);
+            SDL_SetTextureColorMod(texture,level,level,level);
+#endif
             SDL_UpdateTexture(texture,nullptr,pixels,W*4);
             SDL_RenderClear(renderer);
             SDL_RenderCopy(renderer,texture,nullptr,nullptr);

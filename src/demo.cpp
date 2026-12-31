@@ -12,11 +12,13 @@ decaid::Snapshot initial() {
     s.simulated=true;
     s.profiles={"TurboTurbo","Gentle and sweet","Adaptive v2"};
     s.ids={"turbo","gentle","adaptive"};
+    s.profiles.insert(s.profiles.end(),{"Classic","Blooming","Filter"});
+    s.ids.insert(s.ids.end(),{"classic","blooming","filter"});
     s.profile=s.profiles.front();
     s.hash=s.ids.front();
-    s.scale=s.workflow=true;
+    s.scaleConnected=s.scale=s.workflow=true;
     s.grams=0; s.dose=16; s.target=32;
-    s.waterTemp=80; s.waterVolume=200; s.steamTime=45; s.steamFlow=20;
+    s.waterTemp=80; s.waterVolume=200; s.rinseTime=5; s.steamTime=45; s.steamFlow=20;
     return s;
 }
 auto model=initial();
@@ -31,6 +33,12 @@ void state(const char *name) {
 }
 
 #ifdef CORE2_DEMO
+void demo::scaleAvailable(bool available) {model.scaleConnected=model.scale=available;}
+void demo::pauseScale(bool paused) {
+    pouringBeans=false;
+    model.scale=!paused;
+    model.grams=0;
+}
 void demo::workflowAvailable(bool available) {model.workflow=available;}
 #endif
 void demo::power(int battery) { model.battery=battery; }
@@ -44,7 +52,8 @@ void demo::press(Button key) {
         return;
     }
     if (model.state!="idle") return;
-    if (ui::state()==ui::State::Water) state("hotWater");
+    if (ui::state()==ui::State::Flush) state("flush");
+    else if (ui::state()==ui::State::Water) state("hotWater");
     else if (ui::state()==ui::State::Steam) state("steam");
     else state(key==Left ? "hotWater" : key==Right ? "steam" : "espresso");
 }
@@ -74,12 +83,13 @@ void send(Action a,int index,int dose,int target,int setting) {
         case Action::WaterTemp: model.waterTemp=setting; break;
         case Action::WaterVolume: model.waterVolume=setting; break;
         case Action::SteamFlow: model.steamFlow=setting; break;
+        case Action::RinseTime: model.rinseTime=setting; break;
         case Action::SteamTime: model.steamTime=setting; break;
     }
 }
 Snapshot read() {
     double t=lv_tick_elaps(since)/1000.;
-    if (lv_tick_elaps(lastSample)>=80) { ++model.samples; lastSample=lv_tick_get(); }
+    if (model.scale && lv_tick_elaps(lastSample)>=80) { ++model.samples; lastSample=lv_tick_get(); }
     if (model.state=="heating" && t>=3) model.state="idle";
     if (pouringBeans) {
         double seconds=lv_tick_elaps(tared)/1000.;
@@ -97,6 +107,9 @@ Snapshot read() {
     } else if (model.state=="hotWater") {
         model.grams=t*8;
         if (model.grams>=model.waterVolume) state("idle");
+    } else if (model.state=="flush") {
+        model.flow=6;
+        if(t>=model.rinseTime) state("idle");
     } else if (model.state=="steam") {
         model.steamTemperature=155.+2*std::sin(t);
         if(t>=model.steamTime) state("idle");

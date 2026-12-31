@@ -75,6 +75,7 @@ void parseWorkflow(NSDictionary *frame,Snapshot& data) {
     data.waterTemp=setting(water[@"targetTemperature"]);
     data.waterVolume=setting(water[@"volume"]);
     data.steamFlow=setting(steam[@"flow"],10);
+    data.rinseTime=setting(object(frame[@"rinseData"])[@"duration"]);
     data.steamTime=setting(steam[@"duration"]);
     data.workflow = !data.profile.empty();
 }
@@ -228,7 +229,7 @@ void stream(bool scale);
 void receive(NSURLSessionWebSocketTask *socket, bool scale) {
     [socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *msg,NSError *error){
         if (error || !msg) {
-            if (scale) { std::lock_guard lock(guard); data.scale=false; ++data.scaleLosses; }
+            if (scale) { std::lock_guard lock(guard); data.scaleStatus(false); }
             [socket cancel];
             later(3,^{stream(scale);});
             return;
@@ -239,11 +240,10 @@ void receive(NSURLSessionWebSocketTask *socket, bool scale) {
         {
             std::lock_guard lock(guard);
             if (!scale) machine(frame,true);
-            else if ([string(frame[@"status"]) isEqualToString:@"disconnected"]) { data.scale=false; ++data.scaleLosses; }
+            else if ([string(frame[@"status"]) isEqualToString:@"disconnected"]) { data.scaleStatus(false); }
+            else if ([string(frame[@"status"]) isEqualToString:@"connected"]) data.scaleStatus(true);
             else if ([frame[@"weight"] isKindOfClass:NSNumber.class]) {
-                ++data.samples;
-                data.grams = number(frame[@"weight"]);
-                data.scale = true;
+                data.scaleSample(number(frame[@"weight"]));
                 scaleAt = Clock::now();
             }
         }
@@ -308,10 +308,12 @@ void send(Action action, int index, int dose, int target, int setting) {
             case Action::WaterTemp:
             case Action::WaterVolume:
             case Action::SteamFlow:
+            case Action::RinseTime:
             case Action::SteamTime: {
+                bool rinse=action==Action::RinseTime;
                 const bool water=action==Action::WaterTemp || action==Action::WaterVolume;
                 bool preset=idle || data.state=="heating" || data.state=="preheating";
-                bool running=water ? data.state=="hotWater" : data.state=="steam";
+                bool running=!rinse && (water ? data.state=="hotWater" : data.state=="steam");
                 if ((!preset && !running) || !data.workflow || now-workflowAt>std::chrono::seconds(5)) return;
                 NSDictionary *fields=nil;
                 if (action==Action::WaterTemp && setting>=50 && setting<=95)
@@ -320,11 +322,12 @@ void send(Action action, int index, int dose, int target, int setting) {
                     fields=@{@"volume":@(setting)};
                 if (action==Action::SteamFlow && setting>=4 && setting<=25)
                     fields=@{@"flow":@(setting/10.)};
-                if (action==Action::SteamTime && setting>=1 && setting<=255)
+                if ((action==Action::SteamTime && setting>=1 && setting<=255) ||
+                    (rinse && data.rinseTime>=0 && setting>=1 && setting<=60))
                     fields=@{@"duration":@(setting)};
                 if (!fields) return;
                 path=@"workflow";
-                NSString *section=water ? @"hotWaterData" : @"steamSettings";
+                NSString *section=rinse ? @"rinseData" : water ? @"hotWaterData" : @"steamSettings";
                 body=[NSJSONSerialization dataWithJSONObject:@{section:fields} options:0 error:nil];
                 if (!body) return;
                 break;
@@ -395,7 +398,7 @@ Snapshot read() {
     if (now-streamAt > std::chrono::seconds(1)) {
         s.pressure=s.flow=s.temperature=s.steamTemperature=s.mixTarget=NAN;
     }
-    if (now-scaleAt > std::chrono::seconds(2)) s.scale=false;
+    s.expireScale(std::chrono::duration_cast<std::chrono::milliseconds>(now-scaleAt).count());
     if (now-workflowAt > std::chrono::seconds(6)) s.workflow=false;
     return s;
 }

@@ -9,6 +9,8 @@
 #include <string>
 #ifndef ARDUINO
 #include <fstream>
+#else
+#include <Preferences.h>
 #endif
 #include <deque>
 
@@ -129,8 +131,25 @@ void heading(const char *s) {
     textAt(s,76,15,white,&lv_font_montserrat_20);
 }
 
+#ifdef CORE2_UI
+bool previewingFixed=false;
+#endif
+
+void selectRatio() {
+    if(draft.ratio) return;
+#ifdef CORE2_UI
+    // Keep an exact grams draft available until the first ratio edit.
+    previewingFixed=draft.fixed>0;
+#endif
+    draft.ratio=std::clamp((draft.fixed*10+draft.dose/2)/draft.dose,1,300);
+}
+
 void editTarget() {
     draft = recipe;
+#ifdef CORE2_UI
+    previewingFixed=false;
+    if(draft.dose && draft.fixed) selectRatio();
+#endif
     change(S::Target);
 }
 
@@ -248,10 +267,33 @@ void manualDose() {
     doseTabs(true);
     char s[32];
     snprintf(s,sizeof s,"%.1f g  " LV_SYMBOL_EDIT,manual/10.);
-    key(70,58,180,52,s,[](lv_event_t*){digits.clear(); change(S::Digits);},bg,white,&lv_font_montserrat_24);
+    [[maybe_unused]] auto entry=key(70,58,180,52,s,[](lv_event_t*){digits.clear(); change(S::Digits);},bg,white,&lv_font_montserrat_24);
+#ifdef CORE2_UI
+    auto value=lv_obj_get_child(entry,0);
+    for(int direction:{-1,1}) {
+        auto b=key(direction<0?10:258,58,52,52,direction<0?LV_SYMBOL_MINUS:LV_SYMBOL_PLUS,nullptr);
+        lv_obj_add_flag(b,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(b,lv_color_darken(lv_color_hex(tile),80),LV_STATE_PRESSED);
+        lv_obj_set_user_data(b,value);
+        static int steps[]={-1,1};
+        lv_obj_add_event_cb(b,[](lv_event_t *e){
+            auto code=lv_event_get_code(e);
+            if(code!=LV_EVENT_SHORT_CLICKED && code!=LV_EVENT_LONG_PRESSED && code!=LV_EVENT_LONG_PRESSED_REPEAT) return;
+            int delta=*static_cast<int*>(lv_event_get_user_data(e));
+            manual=std::clamp(manual+delta*(code==LV_EVENT_SHORT_CLICKED?1:5),1,999);
+            auto text=static_cast<lv_obj_t*>(lv_obj_get_user_data(lv_event_get_target_obj(e)));
+            char s[32];
+            snprintf(s,sizeof s,"%.1f g  " LV_SYMBOL_EDIT,manual/10.);
+            lv_label_set_text(text,s);
+            redraw=true;
+        },LV_EVENT_ALL,&steps[direction>0]);
+    }
+    static int presets[]={80,160,180,240};
+#else
     key(10,58,52,52,LV_SYMBOL_MINUS,[](lv_event_t*){manual=std::max(1,manual-1); redraw=true;});
     key(258,58,52,52,LV_SYMBOL_PLUS,[](lv_event_t*){manual=std::min(999,manual+1); redraw=true;});
     static int presets[] = {140,160,180,200};
+#endif
     for (int i=0;i<4;i++) {
         snprintf(s,sizeof s,"%d g",presets[i]/10);
         auto b = key(10+77*i,118,69,46,s,[](lv_event_t *e){
@@ -315,6 +357,9 @@ void chooseProfile() {
 }
 
 void adjust(int delta) {
+#ifdef CORE2_UI
+    previewingFixed=false;
+#endif
     if (draft.ratio) draft.ratio = std::clamp(draft.ratio + delta,1,300);
     else draft.fixed = std::clamp(draft.fixed + delta,1,9999);
     redraw = true;
@@ -323,11 +368,16 @@ void adjust(int delta) {
 void goalEditor() {
     key(10,6,46,44,LV_SYMBOL_LEFT,[](lv_event_t*){change(S::Ready);});
     key(64,6,119,44,"Ratio",[](lv_event_t*){
-        if (!draft.ratio) draft.ratio = std::clamp((draft.fixed*10+draft.dose/2)/draft.dose,1,300);
+        selectRatio();
         redraw = true;
     },draft.ratio ? blue : tile,draft.ratio ? bg : white);
     key(191,6,119,44,"Gramm",[](lv_event_t*){
+#ifdef CORE2_UI
+        if(!previewingFixed) draft.fixed=draft.grams10();
+        previewingFixed=false;
+#else
         draft.fixed = draft.grams10();
+#endif
         draft.ratio = 0;
         redraw = true;
     },draft.ratio ? tile : blue,draft.ratio ? white : bg);
@@ -338,9 +388,23 @@ void goalEditor() {
     key(10,59,58,56,LV_SYMBOL_MINUS,[](lv_event_t*){adjust(-1);});
     key(252,59,58,56,LV_SYMBOL_PLUS,[](lv_event_t*){adjust(1);});
     if (draft.ratio) {
+#ifdef CORE2_UI
+        static int ratios[]={15,20,25,30,80,140};
+        const char *names[]={"1.5","2","2.5","3","8","14"};
+        for(int i=0;i<6;i++) {
+            bool active=draft.ratio==ratios[i];
+            auto b=key(10+51*i,123,45,46,names[i],[](lv_event_t *e){
+                previewingFixed=false;
+                draft.ratio=*static_cast<int*>(lv_obj_get_user_data(lv_event_get_target_obj(e)));
+                redraw=true;
+            },active?selected:tile,active?mint:white);
+            lv_obj_set_user_data(b,&ratios[i]);
+        }
+#else
         key(10,123,95,46,"1 : 2",[](lv_event_t*){draft.ratio=20; redraw=true;});
         key(112,123,96,46,"1 : 2.5",[](lv_event_t*){draft.ratio=25; redraw=true;});
         key(215,123,95,46,"1 : 16",[](lv_event_t*){draft.ratio=160; redraw=true;});
+#endif
     } else {
         key(10,123,70,46,"-10 g",[](lv_event_t*){adjust(-100);});
         key(87,123,69,46,"-1 g",[](lv_event_t*){adjust(-10);});
@@ -578,6 +642,38 @@ void draw() {
 }
 }
 
+#ifdef CORE2_UI
+#ifdef CORE2_DEMO
+void loadFavorites(const char *path) {
+    controls::path=path;
+    std::ifstream in(path);
+    controls::favorites.clear();
+    std::string id;
+    while(std::getline(in,id)) if(!id.empty()) controls::favorites.push_back(id);
+}
+void loadDemoSettings(const char *path) {controls::loadSettings(path);}
+#else
+void loadDeviceSettings(bool simulated) {controls::loadDeviceSettings(simulated);}
+#endif
+bool powerOffDue() {return controls::shutDown;}
+int brightness() {
+    using namespace controls;
+    auto elapsed=lv_tick_elaps(activeAt)/1000;
+    if(shutDown || elapsed>=intervals[times[1]]) return 0;
+    return elapsed>=intervals[times[0]]?std::max(3,light/4):light;
+}
+bool wakeInput(bool powerKey,int touchY) {
+    if(controls::shutDown && !powerKey) return false;
+    // A top-edge gesture on the sleeping machine can only open local controls.
+    bool edge=current==S::Sleep && touchY>=0 && touchY<controls::edgeHeight;
+    bool consume=(brightness()==0 && !edge) || powerKey;
+    controls::shutDown=false;
+    controls::activeAt=lv_tick_get();
+    return !consume;
+}
+int panelHeight() {return controls::height;}
+#endif
+
 void history(const char *path) {
 #ifndef ARDUINO
     historyPath = path;
@@ -653,7 +749,26 @@ void startLive() {
 }
 
 void update() {
+#ifdef CORE2_UI
+    if(live) {
+        if(controls::shutDown) return;
+        liveUpdate();
+        auto pointer=lv_indev_get_next(nullptr);
+        bool canRest=current==S::Sleep || current==S::Done || (current==S::Ready && idleNow());
+        if(!canRest || controls::height || device.pending || !changes.empty() ||
+           (pointer && lv_indev_get_state(pointer)==LV_INDEV_STATE_PRESSED))
+            controls::activeAt=lv_tick_get();
+        else if(lv_tick_elaps(controls::activeAt)/1000>=controls::intervals[controls::times[2]]
+#ifdef ARDUINO
+                && device.battery>=0
+#endif
+        )
+            controls::shutDown=true;
+        return;
+    }
+#else
     if (live) return liveUpdate();
+#endif
     auto elapsed = lv_tick_elaps(since);
     if (heating && lv_tick_elaps(heatStart) >= 6000) {
         heating = false;

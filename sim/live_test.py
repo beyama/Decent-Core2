@@ -11,11 +11,13 @@ import time
 state = "sleeping"
 workflow = {"profileHash":"house", "profile": {"title": "House", "steps": []},
             "hotWaterData":{"targetTemperature":80,"volume":200,"duration":30,"flow":10},
+            "rinseData":{"duration":5,"flow":6,"targetTemperature":90},
             "steamSettings":{"targetTemperature":160,"duration":45,"flow":2.5},
             "context": {"targetDoseWeight": 16, "targetYield": 32}}
 events = []
 cycle=None
 patches = [
+    {"rinseData":{"duration":6}},
     {"hotWaterData":{"targetTemperature":82}},
     {"hotWaterData":{"volume":190}},
     {"steamSettings":{"flow":2.4}},
@@ -82,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
             if "profile" in patch:
                 stale = json.loads(json.dumps(workflow))
                 workflow["profileHash"]="turbo"
-            for section in ("hotWaterData","steamSettings"):
+            for section in ("hotWaterData","steamSettings","rinseData"):
                 workflow[section].update(patch.get(section,{}))
             if "duration" in patch.get("steamSettings",{}): cycle=time.monotonic()+0.8
             workflow["context"].update(patch.get("context", {}))
@@ -144,5 +146,5 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     subprocess.run([sys.argv[1],"--test-live",str(server.server_port)],check=True,timeout=44)
     assert not patches
-    assert events == (["/api/v1/machine/state/idle"] + ["/api/v1/workflow"] * 6 + ["/api/v1/scale/tare"] +
+    assert events == (["/api/v1/machine/state/idle"] + ["/api/v1/workflow"] * 7 + ["/api/v1/scale/tare"] +
                       ["/api/v1/workflow"] * 4 + ["/api/v1/scale/tare","/api/v1/workflow","/api/v1/machine/state/sleeping"]), events

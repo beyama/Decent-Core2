@@ -26,7 +26,13 @@ struct Weighing {
 
     void sample(uint32_t now, double grams) {
         if (phase==Taring || phase==Finished || phase==Failed) return;
-        if (!std::isfinite(grams) || (last && now-last>1000)) { phase=Failed; return; }
+        if (!std::isfinite(grams)) { phase=Failed; return; }
+        // During filling silence is not evidence that the cup was lifted.
+        // Never bridge a gap with an old stability window or a saved dose.
+        if (last && now-last>1000) {
+            if (dose || phase==Removing) { dose=0; phase=Failed; return; }
+            resetWindow();
+        }
         last=now;
         if (phase==Zero) {
             if (std::abs(grams)>zeroTolerance) resetWindow();
@@ -45,7 +51,7 @@ struct Weighing {
         }
         // A tared cup can leave a negative reading or return to zero.
         // Count both as one continuous removal, never as a new dose.
-        if (grams<=zeroTolerance && (dose || grams<=-1.0 || phase==Removing)) {
+        if (grams<=zeroTolerance && (dose || (hadStableDose && grams<=-1.0) || phase==Removing)) {
             if (phase!=Removing) { resetWindow(); phase=Removing; }
             add(now,grams);
             if (count>=3 && now-since>=300) phase=dose ? Finished : Failed;
@@ -63,6 +69,7 @@ struct Weighing {
         add(now,grams);
         if (count>=5 && now-since>=700) {
             dose=int(std::round(10*sum/count));
+            hadStableDose=true;
             phase=Stable;
             stableAt=now;
             // Keep a rolling estimate when the last 0.1 g changes slowly.
@@ -70,5 +77,6 @@ struct Weighing {
         } else if (phase==Stable) stableAt=now;
     }
 private:
+    bool hadStableDose=false;
     uint32_t stableAt=0;
 };

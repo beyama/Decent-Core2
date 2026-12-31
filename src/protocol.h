@@ -6,6 +6,9 @@
 
 namespace decaid {
 using Json=JsonVariantConst;
+inline bool needMachinePoll(const Snapshot& s,uint32_t streamAge,uint32_t pollAge,bool polled) {
+    return (!polled || pollAge>=1000) && (s.state.empty() || !s.frames || streamAge>=1200);
+}
 inline void responseFilter(const std::string& path,JsonDocument& filter) {
     if(path=="profiles") {
         filter[0]["id"]=true;
@@ -18,7 +21,7 @@ inline void responseFilter(const std::string& path,JsonDocument& filter) {
             f=f["items"][0]["workflow"].to<JsonObject>();
         }
         f["profile"]["title"]=true;
-        for(auto key:{"profileHash","context","steamSettings","hotWaterData"}) f[key]=true;
+        for(auto key:{"profileHash","context","steamSettings","hotWaterData","rinseData"}) f[key]=true;
     } else filter.set(true);
 }
 inline double measure(Json v) {return v.is<double>() ? v.as<double>() : NAN;}
@@ -44,6 +47,7 @@ inline void workflow(Snapshot& s,Json f) {
     s.waterTemp=setting(f["hotWaterData"]["targetTemperature"]);
     s.waterVolume=setting(f["hotWaterData"]["volume"]);
     s.steamFlow=setting(f["steamSettings"]["flow"],10);
+    s.rinseTime=setting(f["rinseData"]["duration"]);
     s.steamTime=setting(f["steamSettings"]["duration"]);
     s.workflow=!s.profile.empty();
 }
@@ -80,6 +84,7 @@ struct Command {
             case Action::WaterTemp: return s.workflow && (prep || s.state=="hotWater") && value>=50 && value<=95;
             case Action::WaterVolume: return s.workflow && (prep || s.state=="hotWater") && value>=1 && value<=250;
             case Action::SteamFlow: return s.workflow && (prep || s.state=="steam") && value>=4 && value<=25;
+            case Action::RinseTime: return s.workflow && prep && s.rinseTime>=0 && value>=1 && value<=60;
             case Action::SteamTime: return s.workflow && (prep || s.state=="steam") && value>=1 && value<=255;
         }
         return false;
@@ -97,6 +102,7 @@ struct Command {
             case Action::WaterTemp: body["hotWaterData"]["targetTemperature"]=value; break;
             case Action::WaterVolume: body["hotWaterData"]["volume"]=value; break;
             case Action::SteamFlow: body["steamSettings"]["flow"]=value/10.; break;
+            case Action::RinseTime: body["rinseData"]["duration"]=value; break;
             case Action::SteamTime: body["steamSettings"]["duration"]=value; break;
         }
         return "workflow";

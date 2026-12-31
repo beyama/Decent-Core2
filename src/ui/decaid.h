@@ -5,17 +5,42 @@
 #include <algorithm>
 
 namespace decaid {
-enum class Action { Wake, Sleep, Tare, Apply, WaterTemp, WaterVolume, SteamFlow, SteamTime };
+enum class Action { Wake, Sleep, Tare, Apply, WaterTemp, WaterVolume, SteamFlow, SteamTime, RinseTime };
 struct Snapshot {
     std::string state, substate, profile, hash, error, result, audit, reason;
     std::vector<std::string> profiles, ids, favorites;
     double pressure = NAN, flow = NAN, temperature = NAN, grams = NAN, dose = 0, target = 0;
     double steamTemperature=NAN, mixTarget=NAN;
-    int waterTemp=-1, waterVolume=-1, steamTime=-1, steamFlow=-1; // flow in tenths of ml/s
+    int waterTemp=-1, waterVolume=-1, steamTime=-1, rinseTime=-1, steamFlow=-1; // flow in tenths of ml/s
     int wifi=-1, battery=-1;
+    unsigned statePolls=0, stateFailures=0, machineAge=0;
     unsigned frames = 0, samples = 0, scaleLosses = 0;
+    // A connected scale may be silent. Only scale==true permits reading grams.
+    bool scaleConnected=false;
+    unsigned scaleAge=0;
     bool simulated=false;
     bool matched = false, scale = false, workflow = false, pending = false;
+    void scaleStatus(bool connected) {
+        if(!connected) {
+            if(scaleConnected || scale) ++scaleLosses;
+            scale=false;
+            grams=NAN;
+        }
+        scaleConnected=connected;
+    }
+    void scaleSample(double value) {
+        if(!std::isfinite(value)) return;
+        scale=scaleConnected=true;
+        grams=value;
+        ++samples;
+    }
+    void expireScale(unsigned age) {
+        scaleAge=age;
+        if(age>2000) {
+            scale=false;
+            grams=NAN;
+        }
+    }
 };
 // Keep backend indices stable while Streamline reassigns its shortcuts.
 // Resolve by record ID, since two profiles can have the same title.
@@ -43,7 +68,7 @@ inline bool sameRecipe(const Snapshot& a,const Snapshot& b) {
 }
 inline bool verified(const Snapshot& a,const Snapshot& b) {
     return a.workflow && b.workflow && sameRecipe(a,b) && a.waterTemp==b.waterTemp &&
-        a.waterVolume==b.waterVolume && a.steamFlow==b.steamFlow && a.steamTime==b.steamTime;
+        a.waterVolume==b.waterVolume && a.steamFlow==b.steamFlow && a.steamTime==b.steamTime && a.rinseTime==b.rinseTime;
 }
 struct WorkflowChange {
     Action action;
@@ -64,6 +89,7 @@ struct WorkflowChange {
             case Action::WaterVolume: return s.waterVolume==value;
             case Action::SteamFlow: return s.steamFlow==value;
             case Action::SteamTime: return s.steamTime==value;
+            case Action::RinseTime: return s.rinseTime==value;
             default: return false;
         }
     }

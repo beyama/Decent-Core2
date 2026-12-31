@@ -36,12 +36,12 @@ Schnelle Änderungen am selben Wert werden für 250 ms gesammelt. Gelbe Zahlen s
 
 ### Automatisch wiegen
 
-Ein grüner Punkt neben **Waage** zeigt aktuelle Messwerte an. Ohne frische Messwerte wird der Punkt grau. WLAN und Akku gehören im Simulator zum Mac. Das WLAN-Symbol ist bei erkanntem Funknetz weiß und sonst grau. Der Akkustand erscheint nur im Batteriebetrieb. Für den Core2 sind später WLAN-Verbindungsstatus, `M5.Power.getBatteryLevel()` und die VBUS-Messung am Gerät zu prüfen.
+Ein grüner Punkt neben **Waage** zeigt aktuelle Messwerte an. Bei einer verbundenen Waage ohne frische Messwerte erscheint der Punkt gelb, ohne bestätigte Verbindung rot. WLAN und Akku gehören im Simulator zum Mac. Das WLAN-Symbol ist bei erkanntem Funknetz weiß und sonst grau. Der Akkustand erscheint nur im Batteriebetrieb. Für den Core2 sind später WLAN-Verbindungsstatus, `M5.Power.getBatteryLevel()` und die VBUS-Messung am Gerät zu prüfen.
 
 1. Leeren Bohnenbecher auf die verbundene Waage stellen. Auf **Bohnen** tippen und innerhalb von 350 ms ein zweites Mal an dieselbe Stelle tippen. Die Waage öffnet sich schon beim ersten Tipp. Das löst Tara aus. Auf den gemessenen Nullpunkt warten.
 2. Bohnen einfüllen. Die Anzeige meldet ein stabiles Gewicht ab 1 g nach mindestens 700 ms mit maximal 0,2 g Schwankung. Wenn man nachfüllt, muss sich der Wert erneut stabilisieren.
 3. Bei **Stabil** den Becher abheben. Der letzte stabile Wert bleibt beim Greifen für 650 ms erhalten, auch wenn der Druck kurz ansteigt. Der erste entlastete Messwert muss in diesem Fenster eintreffen. Die anschließende Nullpunktprüfung darf darüber hinaus dauern. Sobald die Waage für mindestens 300 ms und drei Messungen auf den Nullpunkt (bis +0,3 g) oder darunter zurückkehrt, wird die letzte stabile Dosis übernommen. Auch ein kurzer negativer Ausschlag mit anschließender Rückkehr auf null zählt. Die Anzeige hält währenddessen die Dosis fest. Bei einer Ratio wird das neue Zielgewicht mitgesendet.
-4. Abbrechen beendet die Messung. Ein fehlender Nullpunkt, längere Datenlücken, ein Zustandswechsel zum Bezug oder fehlende Stabilität beim Abheben verhindern die Übernahme. Die Automatik endet nach spätestens 90 Sekunden. Die Grenzwerte sind Versuchsparameter.
+4. Abbrechen beendet die Messung. Vor der ersten stabilen Dosis wartet die Automatik bei Messpausen weiter. Ein fehlender Nullpunkt, eine unterbrochene Waagenverbindung, eine Messpause von mehr als einer Sekunde nach einem stabilen Wert, ein Zustandswechsel zum Bezug oder fehlende Stabilität beim Abheben verhindern die Übernahme. Die Automatik endet nach spätestens 90 Sekunden. Die Grenzwerte sind Versuchsparameter.
 
 ### Profil und Rückmeldung
 
