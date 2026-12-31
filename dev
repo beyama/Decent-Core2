@@ -9,12 +9,12 @@ fi
 export PIO=${PIO:-pio}
 usage() {
     cat <<'HELP'
-./dev [demo]                 Build, test and open the Core2 demo on Mac
-./dev offline                Compare earlier UI designs
-./dev record [IP:PORT]       Record read-only to .pio/recordings/ until Ctrl+C
-./dev replay FILE            Play a recording offline on Mac
-./dev replay-test FILE [MS]  Trace UI transitions or save an image at MS
-./dev live [IP:PORT]         Control the real machine (taps send commands)
+./dev [demo]                 Build, test and open the desktop demo
+./dev offline                Compare earlier UI designs (macOS)
+./dev record [IP:PORT]       Record read-only to .pio/recordings/ (macOS)
+./dev replay FILE            Play a recording offline (macOS)
+./dev replay-test FILE [MS]  Trace UI transitions or save an image at MS (macOS)
+./dev live [IP:PORT]         Control the real machine (macOS, taps send commands)
 ./dev test                   Run headless tests for this platform
 ./dev check                  Also build firmware and test protocol (+ Mac loopback)
 ./dev build                  Build Core2 firmware only
@@ -27,12 +27,20 @@ HELP
 fail() { echo "$*" >&2; exit 2; }
 usb() {
     if [ -n "${1:-}" ]; then port=$1; else
-        set -- /dev/cu.usbserial-*
-        [ "$#" = 1 ] && [ -c "$1" ] || fail "Cannot identify a single Core2. Check USB or specify PORT."
-        port=$1
+        port=
+        for candidate in /dev/cu.usbserial-* /dev/ttyUSB[0-9]* /dev/ttyACM[0-9]*; do
+            [ -c "$candidate" ] || continue
+            [ -z "$port" ] || fail "Multiple serial ports detected. Specify the Core2 PORT."
+            port=$candidate
+        done
+        [ -n "$port" ] || fail "No serial port detected. Check USB or specify PORT."
     fi
     [ -c "$port" ] || fail "Invalid serial port: $port"
 }
+case "$cmd" in
+    offline|record|replay|replay-test|live)
+        [ "$(uname -s)" = Darwin ] || fail "./dev $cmd requires the macOS client. Use ./dev demo or ./dev test on Linux." ;;
+esac
 case "$cmd" in
     help|-h|--help) usage ;;
     demo|offline|test|check)

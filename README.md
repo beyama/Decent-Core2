@@ -1,12 +1,34 @@
 # Decent Core2
 
-A touch interface for Decent espresso machines on the M5Stack Core2 v1.3, with a macOS simulator. The Core2 talks to [Decaid](https://github.com/decentespresso/decaid) on your tablet over Wi-Fi. Both platforms share a 320 × 240 interface built with LVGL 9.3.0. The current controls are in German.
+A touch interface for Decent espresso machines on the M5Stack Core2 v1.3, with a desktop demo for Linux and macOS. The Core2 talks to [Decaid](https://github.com/decentespresso/decaid) on your tablet over Wi-Fi. The Core2 and the demo share a 320 × 240 interface built with LVGL 9.3.0. The current controls are in German.
 
 [Try the demo](#try-the-demo) · [Record and replay shots](#record-and-replay-shots) · [Install firmware](#install-firmware) · [Connect to Decaid](#connect-to-decaid) · [Development](#development)
 
+## Platform support
+
+| Task | Ubuntu 24.04 | macOS |
+| --- | --- | --- |
+| Desktop demo, UI development and headless tests | Yes | Yes |
+| Build, flash and monitor the Core2 over USB | Yes | Yes |
+| Desktop live control, recording, replay and legacy UI | Unavailable | Yes |
+
+The [desktop Decaid client](sim/decaid.mm) uses Apple's Foundation for HTTP, WebSockets and JSON, and CoreWLAN for Wi-Fi status. The recorder, offline replay and earlier UI designs currently share that executable. Once flashed, the [Core2 client](src/decaid.cpp) talks to the tablet directly. No computer is needed.
+
 ## Try the demo
 
-On a Mac with Xcode Command Line Tools and Homebrew, run these commands from the repository root.
+Run commands from the repository root. The demo needs a C++17 compiler, CMake 3.24 or newer, SDL2 and Python 3.
+
+**Ubuntu 24.04**
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential cmake libsdl2-dev python3-venv
+./dev demo
+```
+
+On a headless runner or an SSH session without a display, use `./dev test` instead of `./dev demo`.
+
+**macOS** with Xcode Command Line Tools and Homebrew
 
 ```sh
 brew install cmake sdl2
@@ -20,7 +42,7 @@ The first build downloads LVGL. Each launch builds the simulator and runs the te
 3. Tap **Stopp**, choose a ratio or switch to **Gramm** for a fixed yield. Confirm at the bottom.
 4. Once warm, press **B** on the overview to simulate a shot. Tap **Zur Auswahl** after the shot. Swipe up from the small bottom handle to reopen the last graph in this session.
 
-| Mac | Core2 sensor below the display | Warm overview | Scale |
+| Keyboard | Core2 sensor below the display | Warm overview | Scale |
 | --- | --- | --- | --- |
 | A | Left | Hot water | 16 g |
 | B | Center | Espresso with graph | 18 g |
@@ -30,7 +52,7 @@ In the water, rinse or steam view, any of these buttons starts the selected simu
 
 ## Record and replay shots
 
-Use this workflow to investigate a graph that restarts or loses a trace. **Recording is read-only.** On the same network as the tablet, run `./dev record TABLET_IP`. Both `record` and `live` accept an optional port. They look for the tablet address in the command argument, then `DECAID_HOST`, then `.pio/tablet`.
+**macOS only.** Use this workflow to investigate a graph that restarts or loses a trace. **Recording is read-only.** On the same network as the tablet, run `./dev record TABLET_IP`. Both `record` and `live` accept an optional port. They look for the tablet address in the command argument, then `DECAID_HOST`, then `.pio/tablet`.
 
 1. Wait for the first machine state in the terminal. Capture a few seconds of idle time.
 2. Start and stop one or more shots at the machine. Note when a problem appears and which traces are affected on the Core2.
@@ -48,10 +70,21 @@ Recordings stay under `.pio/recordings/`. Each JSONL row contains elapsed `ms`, 
 
 ## Install firmware
 
-Install PlatformIO Core. The CLI prefers `~/.platformio/penv/bin/pio`. Set `PIO` to override it. The status command needs pyserial in the PlatformIO Python environment.
+Install PlatformIO Core for firmware builds and USB tools. On Ubuntu with the packages above, use the same PlatformIO version as CI.
+
+```sh
+python3 -m venv .pio/venv
+.pio/venv/bin/python -m pip install platformio==6.1.18
+export PIO="$PWD/.pio/venv/bin/pio"
+./dev check
+```
+
+Set `PIO` again in new shells if using this environment. Otherwise the CLI looks for `~/.platformio/penv/bin/pio`, then `pio` on your PATH. The USB tools use pyserial from the PlatformIO environment.
+
+Connect the Core2 with a data cable. Run `"$PIO" device list` if you set `PIO` above, or `pio device list` with PlatformIO on your PATH. Check the port before flashing. On Linux your account needs read and write access to the serial device.
 
 - `./dev build` builds the Core2 firmware.
-- `./dev flash` replaces the program over USB. With multiple boards, specify the port, for example `./dev flash /dev/cu.usbserial-XYZ`.
+- `./dev flash` replaces the program over USB. With multiple ports, specify the Core2 port explicitly. Examples are `./dev flash /dev/ttyUSB0` on Linux and `./dev flash /dev/cu.usbserial-XYZ` on macOS.
 - `./dev status` checks the mode, serial response and touch support. USB can reset the board.
 - `./dev fast` optionally installs esptool in a local environment. After a full upload, subsequent flashes can transfer changed blocks. Use `./dev flash --full` after swapping boards on the same port.
 
@@ -72,7 +105,7 @@ The Core2 retries lost connections. Hold the center sensor below the display for
 
 After six seconds without a valid workflow, the overview keeps the last confirmed recipe and displays **Letzte Werte / aktualisiere ...**. Editing stays locked until a valid response arrives.
 
-## Core2 and Mac demo controls
+## Core2 and desktop demo controls
 
 ### Dose and yield
 
@@ -87,13 +120,13 @@ On the overview or while the machine sleeps, drag down from the status bar past 
 - **Waage** shows green for fresh data, yellow for a connected scale without fresh readings and red for an unconfirmed connection. If readings stop, the Core2 checks `GET /api/v1/scale/info` and renews the stream as needed. This check never tares the scale.
 - **Wasser** stays on the overview. **Dampf** and **Spuelen** appear in the control center while the machine is awake. Rinse duration ranges from 1 to 60 seconds in one-second steps. After 250 ms without changes the client updates only [`rinseData.duration`](https://github.com/decentespresso/decaid/blob/main/lib/src/models/data/workflow.dart). Editing is disabled if the field is missing. Changing the setting does not start a rinse.
 - **Profilfavoriten** lists available profiles, including six examples in the demo. Page with the arrows and tap to mark profiles. The picker shows marked profiles in selection order. Switch with **Favoriten** or **Alle**. With no local selection, all profiles appear with the first three Streamline favorites first, refreshed about every 15 seconds. Remaining profiles follow Decaid order. The client keeps IDs and titles in memory and fetches the selected profile individually for the workflow.
-- **Helligkeit** adjusts brightness from 10 to 100% in steps of ten. The Core2 starts at 60%. It saves brightness, timeouts and separate demo and live favorites in NVS. On Mac, settings and profile IDs live in `.pio/kitchen-mac/demo-settings.txt` and `demo-favorites.txt`.
+- **Helligkeit** adjusts brightness from 10 to 100% in steps of ten. The Core2 starts at 60%. It saves brightness, timeouts and separate demo and live favorites in NVS. On both Linux and macOS the demo stores `demo-settings.txt` and `demo-favorites.txt` in the build directory, currently named `.pio/kitchen-mac/`.
 
 ### Power
 
 **Erweitert → Energie** sets the idle intervals. Defaults are 30 seconds to dim, two minutes to blank the display and 45 minutes to power off. The arrows keep them in order. The timer runs on the idle overview, after a shot and while the machine sleeps. The first tap wakes a blank display. When the machine sleeps, one swipe from the top can open the control center.
 
-USB power keeps the Core2 running with its backlight off. On battery, the final timeout powers down the board. Restart with the side button. In the Mac demo, **P** simulates that button. The window title shows the power state. The demo keeps session state and sends no machine commands. See the [power and storage experiments](sim/konzept.md) for proposed changes.
+USB power keeps the Core2 running with its backlight off. On battery, the final timeout powers down the board. Restart with the side button. In the desktop demo, **P** simulates that button. The window title shows the power state. The demo keeps session state and sends no machine commands. See the [power and storage experiments](sim/konzept.md) for proposed changes.
 
 ## USB diagnostics
 
@@ -115,7 +148,7 @@ Append a serial port if multiple boards are connected. To keep a local trace, us
 
 - `./dev test` runs the headless demo, Wi-Fi setup and weighing tests. `./dev check` adds the firmware build and Core2 protocol tests. On macOS, the suite also covers the legacy simulator, replay and the Decaid client and recorder on loopback.
 - [CI](.github/workflows/ci.yml) runs `./dev check` on Ubuntu 24.04. To use a registered Ubuntu runner for trusted builds on main, set the repository variable `RUNNER` to its label. Pull requests use GitHub-hosted runners. Run the full suite locally on macOS for Mac client changes.
-- `./dev offline` opens earlier designs. `./dev live TABLET_IP` opens the [Mac client](sim/README.md#live-control) with direct machine controls.
+- On macOS, `./dev offline` opens earlier designs. `./dev live TABLET_IP` opens the [Mac client](sim/README.md#live-control) with direct machine controls.
 - See [AGENTS.md](AGENTS.md) for the development workflow and `./dev help` for all commands. Write contributions and issues in English.
 
 ## License
