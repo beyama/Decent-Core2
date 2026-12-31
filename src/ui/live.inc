@@ -72,6 +72,7 @@ void syncWorkflow() {
         if (device.result=="Gesendet" && changes.front().matches(device)) {
             // The editor may have been reopened while this request was pending.
             const auto accepted=changes.front();
+            CORE2_EVENT("WORKFLOW","event=confirmed profile=%d",accepted.profile);
             if (accepted.target) {
                 recipe.fixed=accepted.target;
                 recipe.ratio=accepted.ratio;
@@ -88,6 +89,8 @@ void syncWorkflow() {
                 recipe.ratio=accepted.ratio;
             }
         } else {
+            CORE2_EVENT("WORKFLOW","event=rejected sent=%d match=%d workflow=%d",
+                device.result=="Gesendet",changes.front().matches(device),device.workflow);
             changes.clear();
             if(device.workflow && current==S::Ready) importWorkflow();
             conflict=true;
@@ -96,11 +99,16 @@ void syncWorkflow() {
         redraw=true;
     }
     if (device.workflow && (baseHash!=device.hash || baseProfile!=device.profile || baseDose!=device.dose || baseTarget!=device.target)) {
-        if (!changes.empty() || (current!=S::Ready && !baseProfile.empty())) conflict=true;
+        if (!changes.empty() || (current!=S::Ready && !baseProfile.empty())) {
+            if (!conflict) CORE2_EVENT("WORKFLOW","event=external_change page=%d idChanged=%d titleChanged=%d doseChanged=%d targetChanged=%d",
+                int(current),baseHash!=device.hash,baseProfile!=device.profile,baseDose!=device.dose,baseTarget!=device.target);
+            conflict=true;
+        }
         else if (!conflict) importWorkflow();
     }
     if (changes.empty()) return;
     if (conflict || !preparing() || !device.workflow) {
+        CORE2_EVENT("WORKFLOW","event=skipped conflict=%d preparing=%d workflow=%d",conflict,preparing(),device.workflow);
         changes.clear();
         conflict=true;
         notice="Nicht gesendet";
@@ -206,6 +214,14 @@ void statusBar() {
 
 #include "modes.inc"
 
+double lastWeighGrams=NAN;
+void weighEvent(const char *reason, uint32_t gap) {
+    constexpr const char *phases[]={"taring","zero","filling","stable","removing","finished","failed"};
+    CORE2_EVENT("WEIGH","phase=%s reason=%s gapMs=%u ageMs=%u grams=%.2f lastGrams=%.2f dose10=%d samples=%u losses=%u",
+        phases[weighing.phase],reason,unsigned(gap),device.scaleAge,device.grams,lastWeighGrams,weighing.dose,
+        device.samples,device.scaleLosses);
+}
+
 void startAutoWeigh() {
     waitingTap=false;
     if (!device.scale || device.pending || !changes.empty() || !preparing() || conflict || !device.workflow) {
@@ -215,6 +231,8 @@ void startAutoWeigh() {
     }
     weighing=Weighing(lv_tick_get());
     baselineLosses=device.scaleLosses;
+    lastWeighGrams=NAN;
+    weighEvent("start",0);
     sendLive(Action::Tare);
     change(S::AutoWeigh);
 }
@@ -237,7 +255,8 @@ void beansTap(lv_event_t*) {
 #endif
 }
 
-void endWeighing(const char *reason) {
+void endWeighing(const char *reason, const char *code, uint32_t gap=0) {
+    weighEvent(code,gap || !weighing.last ? gap : lv_tick_elaps(weighing.last));
     notice=reason;
     noticeAt=lv_tick_get();
     change(S::Ready);
@@ -248,26 +267,32 @@ void weighAutomatically() {
     label(screen,device.simulated && device.battery>=0?"Automatik":"Bohnen wiegen",&lv_font_montserrat_16,white,LV_ALIGN_TOP_RIGHT,-12,10);
     liveMass=label(screen,"",&lv_font_montserrat_40,mint,LV_ALIGN_TOP_MID,0,57);
     liveStatus=label(screen,"",&lv_font_montserrat_16,muted,LV_ALIGN_TOP_MID,0,126);
-    key(10,177,300,53,"Abbrechen",[](lv_event_t*){endWeighing("Wiegen abgebrochen");});
+    key(10,177,300,53,"Abbrechen",[](lv_event_t*){endWeighing("Wiegen abgebrochen","cancelled");});
 }
 
 void trackWeight() {
     if (!preparing() || conflict || !device.workflow)
-        return endWeighing("Wiegen unterbrochen");
+        return endWeighing("Wiegen unterbrochen",!preparing() ? "machine_state" : conflict ? "conflict" : "workflow_unavailable");
     if (device.scaleLosses!=baselineLosses || !device.scaleConnected)
-        return endWeighing("Waage getrennt");
+        return endWeighing("Waage getrennt","scale_disconnected");
     auto elapsed=lv_tick_elaps(weighing.start);
-    if (elapsed>90000) return endWeighing("Zeit abgelaufen");
+    if (elapsed>90000) return endWeighing("Zeit abgelaufen","timeout");
     if (weighing.phase==Weighing::Taring) {
         if (device.pending) return;
-        if (device.result!="Gesendet") return endWeighing("Tara fehlgeschlagen");
+        if (device.result!="Gesendet") return endWeighing("Tara fehlgeschlagen","tare_failed");
         lastSample=device.samples;
         weighing.phase=Weighing::Zero;
+        weighEvent("tare_confirmed",0);
     }
     if (!device.scale || device.samples==lastSample) return;
     lastSample=device.samples;
-    weighing.sample(lv_tick_get(),device.grams);
-    if (weighing.phase==Weighing::Failed) return endWeighing("Kein stabiler Wert");
+    auto before=weighing.phase;
+    auto now=lv_tick_get();
+    auto gap=weighing.last ? now-weighing.last : 0;
+    weighing.sample(now,device.grams);
+    if (weighing.phase==Weighing::Failed) return endWeighing("Kein stabiler Wert",weighing.failure,gap);
+    if (before!=weighing.phase || gap>1000) weighEvent(gap>1000 ? "sample_gap" : "transition",gap);
+    lastWeighGrams=device.grams;
     if (weighing.phase==Weighing::Finished) saveDose(weighing.dose,Source::Scale);
 }
 
@@ -480,7 +505,10 @@ void liveUpdate() {
     if (!device.pending && lv_tick_elaps(noticeAt)>5000) notice.clear();
     if(current!=S::Weigh || !preparing() || conflict || !device.workflow)
         waitingTap=false;
+    bool wasWeighing=current==S::AutoWeigh;
     modes::navigate();
+    if (wasWeighing && current!=S::AutoWeigh)
+        weighEvent("machine_state",weighing.last ? lv_tick_elaps(weighing.last) : 0);
     modes::sync();
     syncWorkflow();
 #ifdef CORE2_UI

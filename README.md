@@ -95,6 +95,22 @@ On the overview or while the machine sleeps, drag down from the status bar past 
 
 USB power keeps the Core2 running with its backlight off. On battery, the final timeout powers down the board. Restart with the side button. In the Mac demo, **P** simulates that button. The window title shows the power state. The demo keeps session state and sends no machine commands. See the [power and storage experiments](sim/konzept.md) for proposed changes.
 
+## USB diagnostics
+
+Connect the Core2 and start the monitor before reproducing a problem. Opening USB can reset the board. Wait for the overview to return. The monitor asks the board for status every two seconds and prints events as they happen. It sends no commands to the tablet. Press Ctrl+C to stop.
+
+```sh
+./dev monitor
+./dev monitor --weighing
+./dev monitor --workflow
+```
+
+Append a serial port if multiple boards are connected. To keep a local trace, use `./dev monitor | tee .pio/monitor.log`. Filter a saved trace with `python3 tools/monitor.py --workflow - < .pio/monitor.log`.
+
+- **WEIGH** reports phase changes and stop reasons. `gapMs` measures time between readings processed by the UI or time since the last reading on abort. `ageMs` is the age of the latest scale sample. `grams` is the current reading, `lastGrams` is the previous sample processed by the UI and `dose10` is the stored dose in tenths of a gram. Check `sample_gap`, `unstable_lift` and `scale_disconnected` separately.
+- **WORKFLOW** shows HTTP results and cumulative command time in milliseconds. Attempt 0 checks the PUT response. Attempts 1 and 2 check GET responses. On a check line, the recipe and setting flags indicate field presence, not the values. Compare `idMatch`, `titleMatch`, `complete` and `confirmed` if **Vom Tablet neu laden** appears.
+- **CORE2**, **LINK**, **SCALE** and **DECAID** provide board and connection status. Event timestamps use board uptime. No profile names, addresses or credentials are needed.
+
 ## Development
 
 - `./dev test` runs the headless demo, Wi-Fi setup and weighing tests. `./dev check` adds the firmware build and Core2 protocol tests. On macOS, the suite also covers the legacy simulator, replay and the Decaid client and recorder on loopback.

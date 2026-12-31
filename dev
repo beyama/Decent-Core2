@@ -20,6 +20,7 @@ usage() {
 ./dev build                  Build Core2 firmware only
 ./dev flash [PORT] [--full]  Replace Core2 firmware over USB
 ./dev status [PORT]          Check touch and firmware over USB
+./dev monitor [--weighing|--workflow] [PORT]  Watch USB diagnostics until Ctrl+C
 ./dev fast                   Install optional incremental upload tools
 HELP
 }
@@ -87,7 +88,15 @@ case "$cmd" in
     fast)
         python3 -m venv .pio/fast
         exec .pio/fast/bin/python -m pip install esptool==5.7.0 ;;
-    flash|status)
+    flash|status|monitor)
+        filter=
+        if [ "$cmd" = monitor ]; then
+            case "${1:-}" in
+                --weighing|--workflow) filter=$1; shift ;;
+                --help|-h) usage; exit 0 ;;
+                --*) fail "See ./dev help" ;;
+            esac
+        fi
         port=
         if [ "$#" -gt 0 ] && [ "$1" != --full ]; then port=$1; shift; fi
         usb "$port"
@@ -98,6 +107,9 @@ case "$cmd" in
         [ "$#" = 0 ] || fail "See ./dev help"
         py="$(dirname "$(command -v "$PIO")")/python"
         [ -x "$py" ] || py=python3
+        if [ "$cmd" = monitor ]; then
+            exec "$py" tools/monitor.py ${filter:+"$filter"} "$port"
+        fi
         exec "$py" tools/status.py "$port" ;;
     *) usage >&2; exit 2 ;;
 esac

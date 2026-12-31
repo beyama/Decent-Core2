@@ -9,6 +9,7 @@ struct Weighing {
     static constexpr double zeroTolerance = 0.3;
     static constexpr uint32_t liftWindowMs = 650;
     Phase phase = Taring;
+    const char *failure = "none";
     uint32_t start, since = 0, last = 0;
     int count = 0, dose = 0;
     double low = 0, high = 0, sum = 0;
@@ -26,11 +27,11 @@ struct Weighing {
 
     void sample(uint32_t now, double grams) {
         if (phase==Taring || phase==Finished || phase==Failed) return;
-        if (!std::isfinite(grams)) { phase=Failed; return; }
+        if (!std::isfinite(grams)) { failure="invalid_sample"; phase=Failed; return; }
         // After the first stable dose, a gap can hide lift-off even during a refill.
         // Never bridge a gap with an old stability window or a saved dose.
         if (last && now-last>1000) {
-            if (hadStableDose || phase==Removing) { dose=0; phase=Failed; return; }
+            if (hadStableDose || phase==Removing) { failure="sample_gap"; dose=0; phase=Failed; return; }
             resetWindow();
         }
         last=now;
@@ -54,7 +55,10 @@ struct Weighing {
         if (grams<=zeroTolerance && (dose || (hadStableDose && grams<=-1.0) || phase==Removing)) {
             if (phase!=Removing) { resetWindow(); phase=Removing; }
             add(now,grams);
-            if (count>=3 && now-since>=300) phase=dose ? Finished : Failed;
+            if (count>=3 && now-since>=300) {
+                if (!dose) failure="unstable_lift";
+                phase=dose ? Finished : Failed;
+            }
             return;
         }
         if (phase==Removing) {

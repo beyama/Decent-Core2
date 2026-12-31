@@ -2,6 +2,7 @@
 #include "decaid.h"
 #include "weighing.h"
 #include <lvgl.h>
+#include "diagnostics.h"
 #include <src/core/lv_obj_event_private.h> // LVGL 9.3 defines lv_hit_test_info_t here
 #include <algorithm>
 #include <cstdio>

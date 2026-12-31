@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "diagnostics.h"
 #include "network.h"
 #include "backend.h"
 #include "setup.h"
@@ -273,7 +274,10 @@ std::string execute(Command c) {
     if(c.action==Action::Apply && c.index>=0) {
         std::string id;
         {Lock lock(guard); id=data.ids[c.index];}
-        if(control.request("profiles/"+id,doc)!=200 || doc["id"]!=id ||
+        int status=control.request("profiles/"+id,doc);
+        CORE2_EVENT("WORKFLOW","event=profile_get status=%d elapsedMs=%u idMatch=%d",
+            status,unsigned(millis()-c.at),doc["id"]==id);
+        if(status!=200 || doc["id"]!=id ||
             !doc["profile"]["steps"].is<JsonArray>()) return "Profil fehlt";
         record=std::string_view(control.buffer,control.size);
     }
@@ -284,6 +288,8 @@ std::string execute(Command c) {
     if(!body.isNull()) serializeJson(body,payload);
     {Lock lock(guard); if(!allowed(c)) return "Nicht gesendet";}
     int code=control.request(path,doc,payload.c_str());
+    if(!payload.empty()) CORE2_EVENT("WORKFLOW","event=put status=%d elapsedMs=%u",
+        code,unsigned(millis()-c.at));
     if(code<=0) return "Status unklar";
     if(code<200 || code>=300) return "HTTP "+std::to_string(code);
     if(payload.empty()) return "Gesendet";
@@ -293,21 +299,31 @@ std::string execute(Command c) {
     for(int attempt=0;attempt<3;attempt++) {
         if(attempt) {
             if(attempt==2) delay(300);
-            if(control.request("workflow",doc)!=200) continue;
+            int status=control.request("workflow",doc);
+            CORE2_EVENT("WORKFLOW","event=readback attempt=%d status=%d elapsedMs=%u",
+                attempt,status,unsigned(millis()-c.at));
+            if(status!=200) continue;
         }
         Snapshot actual;
         workflow(actual,doc.as<Json>());
-        Lock lock(guard);
-        if(change.confirmed(actual,data)) {
-            workflow(data,doc.as<Json>());
-            workflowAt=millis();
-            verifyPoll=true;
-            return "Gesendet";
+        bool confirmed,complete,idMatch,titleMatch;
+        {
+            Lock lock(guard);
+            complete=change.complete(actual,data);
+            confirmed=change.confirmed(actual,data);
+            idMatch=actual.hash==(c.index>=0 ? data.ids[c.index] : data.hash);
+            titleMatch=actual.profile==(c.index>=0 ? data.profiles[c.index] : data.profile);
+            if(confirmed || (attempt==2 && complete)) {
+                workflow(data,doc.as<Json>());
+                workflowAt=millis();
+                if(confirmed) verifyPoll=true;
+            }
         }
-        if(attempt==2 && change.complete(actual,data)) {
-            workflow(data,doc.as<Json>());
-            workflowAt=millis();
-        }
+        CORE2_EVENT("WORKFLOW","event=check attempt=%d confirmed=%d complete=%d idMatch=%d titleMatch=%d dose=%d target=%d rinse=%d waterTemp=%d waterVolume=%d steamTime=%d steamFlow=%d",
+            attempt,confirmed,complete,idMatch,titleMatch,doc["context"]["targetDoseWeight"].is<double>(),
+            doc["context"]["targetYield"].is<double>(),actual.rinseTime>=0,actual.waterTemp>=0,
+            actual.waterVolume>=0,actual.steamTime>=0,actual.steamFlow>=0);
+        if(confirmed) return "Gesendet";
     }
     return "Tablet pruefen";
 }

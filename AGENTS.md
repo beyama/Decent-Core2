@@ -14,6 +14,7 @@ Reply in the user's language. Write repository content and GitHub contributions 
 | Shot graph, timing or missing data | Follow the [recording and replay guide](README.md#record-and-replay-shots). Start with an existing local file or a synthetic case in `sim/replay_test.py`. |
 | Joint recording session | When agreed with the user, run `./dev record`. Wait for the first machine frame, capture idle time before and after the shot, then stop with Ctrl+C. The user starts and stops the shot. Verify the file with `./dev replay-test FILE`. |
 | Live control | Only run `./dev live` when explicitly requested. Taps send commands immediately. Automated network tests use loopback only. |
+| Weighing abort or workflow conflict | Start [USB diagnostics](README.md#usb-diagnostics) before reproducing it. Use `./dev monitor --weighing` or `./dev monitor --workflow`. |
 | Hardware validation | `./dev flash [PORT]` replaces firmware. Specify the Core2 port if several devices are attached. `./dev status [PORT]` checks serial and touch support. USB may reset the board. Verify colors, text, touch targets and gestures on the display. |
 
 Keep recordings, build output, local addresses and credentials out of Git. Use `./dev help` for command syntax.

@@ -1,5 +1,6 @@
 #include "weighing.h"
 #include <cstdio>
+#include <cstring>
 
 int main() {
     using W = Weighing;
@@ -105,6 +106,7 @@ int main() {
     now+=451;
     feed(-20,5); // First negative at 651 ms must not use a stale dose.
     REQUIRE(w.phase==W::Failed && !w.dose);
+    REQUIRE(std::strcmp(w.failure,"unstable_lift")==0);
     w=W(now);
     w.phase=W::Filling;
     feed(16,10);
@@ -126,6 +128,7 @@ int main() {
     now+=2000;
     feed(19,1);
     REQUIRE(w.phase==W::Failed && !w.dose);
+    REQUIRE(std::strcmp(w.failure,"sample_gap")==0);
     feed(19,9);
     feed(0,4);
     REQUIRE(w.phase==W::Failed && !w.dose);
