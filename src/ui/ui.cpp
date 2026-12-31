@@ -15,6 +15,10 @@
 #endif
 #include <deque>
 
+#ifdef CORE2_DEMO
+#include "../../sim/tank_prototype.h"
+#endif
+
 namespace ui {
 namespace {
 using S = State;

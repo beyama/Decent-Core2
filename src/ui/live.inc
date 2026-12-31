@@ -300,16 +300,43 @@ int used=0;
 #ifdef CORE2_UI
 #include "controls.inc"
 #endif
+#ifdef CORE2_DEMO
+void prototypeTank(bool large) {
+    using namespace tankPrototype;
+    int ml=levels[sample];
+    unsigned ink=ml<0 ? muted : ml<250 ? 0xff6961 : ml<=500 ? 0xffd660 : mint;
+    int x=large?(ml<0?249:217):208, y=large?46:8, w=large?24:18, h=large?28:20;
+    auto vessel=box(x,y,w,h,bg,large?5:4);
+    lv_obj_set_style_border_width(vessel,2,0);
+    lv_obj_set_style_border_color(vessel,lv_color_hex(ink),0);
+    box(x-1,y,w+2,2,ink,1);
+    if(ml<0) label(vessel,"?",&lv_font_montserrat_14,ink,LV_ALIGN_CENTER);
+    else {
+        // Exaggerate low levels so red and yellow remain distinct at 20 px.
+        int fill=std::max(ml<250?2:ml<=500?4:6,(ml*(h-8)+1029)/2058);
+        box(x+4,y+h-4-fill,w-8,fill,ink,1);
+    }
+    if(large && ml>=0)
+        label(screen,names[sample],&lv_font_montserrat_14,ink,LV_ALIGN_TOP_RIGHT,-10,52);
+}
+#endif
 void liveOverview() {
     statusBar();
     const char *status=idleNow() ? "Idle" :
         preparing() ? "Heizt auf" : device.state.c_str();
     label(screen,status,&lv_font_montserrat_16,idleNow()?mint:amber,LV_ALIGN_TOP_RIGHT,-14,10);
     bool editable=preparing() && device.workflow && !conflict;
-    auto p=key(10,38,300,45,"",editable ? +[](lv_event_t*){page=0;change(S::Profiles);} : nullptr);
+    int profileWidth=300;
+#ifdef CORE2_DEMO
+    if(tankPrototype::active && preparing()) {
+        if(tankPrototype::detailed) profileWidth=195;
+        prototypeTank(tankPrototype::detailed);
+    }
+#endif
+    auto p=key(10,38,profileWidth,45,"",editable ? +[](lv_event_t*){page=0;change(S::Profiles);} : nullptr);
     // A missed poll invalidates editing, not the last confirmed recipe.
     const bool cached=!device.workflow && !baseProfile.empty();
-    fit(label(p,cached ? baseProfile.c_str() : device.workflow ? profileName().c_str() : "Lade Workflow ...",&lv_font_montserrat_16,white,LV_ALIGN_CENTER),276);
+    fit(label(p,cached ? baseProfile.c_str() : device.workflow ? profileName().c_str() : "Lade Workflow ...",&lv_font_montserrat_16,white,LV_ALIGN_CENTER),profileWidth-24);
     const int dose=cached ? int(std::round(baseDose*10)) : device.workflow ? recipe.dose : 0;
     const int target=cached ? int(std::round(baseTarget*10)) : device.workflow ? recipe.grams10() : 0;
     auto card=[&](int x,const char *name,int amount,lv_event_cb_t action,bool stop=false){
@@ -497,6 +524,12 @@ void liveUpdate() {
     lastRead=lv_tick_get();
     auto old=std::move(device);
     device=decaid::read();
+#ifdef CORE2_DEMO
+    if(tankPrototype::active) {
+        device.state=tankPrototype::heating?"heating":"idle";
+        device.battery=100;
+    }
+#endif
     bool changed=old.state!=device.state || old.workflow!=device.workflow ||
         (current==S::Sleep && old.pending!=device.pending) ||
         (current==S::Offline && old.error!=device.error) ||

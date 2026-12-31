@@ -10,6 +10,7 @@
 #include <algorithm>
 #ifdef CORE2_DEMO
 #include "demo.h"
+#include "tank_prototype.h"
 #include "setup.h"
 #endif
 #include <string>
@@ -685,6 +686,8 @@ int main(int argc, char **argv) {
     if(argc==2 && !std::strcmp(argv[1],"--test-setup")) return testSetup();
     if(argc==2 && !std::strcmp(argv[1],"--test")) return testDemo();
     if(argc!=1) return 1;
+    using namespace tankPrototype;
+    active=std::getenv("TANK_PROTOTYPE")!=nullptr;
     constexpr bool live=true;
     const char *title="Core2 Demo  |  A Wasser    B Espresso    C Dampf";
 #else
@@ -869,7 +872,13 @@ int main(int argc, char **argv) {
     if (!texture) return SDL_Log("%s",SDL_GetError()), 1;
     SDL_RenderSetLogicalSize(renderer,W,H);
 #ifdef CORE2_DEMO
-    if (auto base = SDL_GetBasePath()) {
+    constexpr int strip=36;
+    SDL_Texture *switcher=nullptr;
+    if(active) {
+        SDL_SetWindowSize(window,W*2,(H+strip)*2);
+        SDL_RenderSetLogicalSize(renderer,W,H+strip);
+        switcher=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB888,SDL_TEXTUREACCESS_STATIC,W,strip);
+    } else if (auto base = SDL_GetBasePath()) {
         ui::loadDemoSettings((std::string(base)+"demo-settings.txt").c_str());
         ui::loadFavorites((std::string(base)+"demo-favorites.txt").c_str());
         SDL_free(base);
@@ -880,6 +889,52 @@ int main(int argc, char **argv) {
         SDL_free(base);
     }
     init();
+#ifdef CORE2_DEMO
+    char caption[128];
+    auto preview=[&] {
+        snprintf(caption,sizeof caption,"Tank %s  |  %s  |  %s  •  ← → Layout    ↑ ↓ Level    H Heat",
+                 detailed?"B":"A",names[sample],heating?"Heating":"Idle");
+        title=caption;
+        SDL_SetWindowTitle(window,title);
+        ui::startLive();
+        advance(120);
+        // Render the comparison controls separately from the 320 x 240 panel.
+        auto bar=lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(bar);
+        lv_obj_set_size(bar,W,strip);
+        lv_obj_set_style_bg_color(bar,lv_color_hex(0x282e40),0);
+        lv_obj_set_style_bg_opa(bar,LV_OPA_COVER,0);
+        auto item=[&](int x,const char *name) {
+            auto l=lv_label_create(bar);
+            lv_label_set_text(l,name);
+            lv_obj_set_style_text_font(l,&lv_font_montserrat_14,0);
+            lv_obj_set_style_text_color(l,lv_color_hex(0xf0f2ff),0);
+            lv_obj_align(l,LV_ALIGN_CENTER,x-W/2,0);
+        };
+        item(15,LV_SYMBOL_LEFT);
+        item(78,detailed?"B  Detail":"A  Compact");
+        item(142,LV_SYMBOL_RIGHT);
+        item(199,names[sample]);
+        item(277,heating?"Heating":"Idle");
+        lv_refr_now(nullptr);
+        SDL_UpdateTexture(switcher,nullptr,pixels,W*4);
+        lv_obj_delete(bar);
+        lv_refr_now(nullptr);
+    };
+    if(active) {
+        if(std::getenv("TANK_CAPTURE")) {
+            for(bool b:{false,true}) for(bool h:{false,true}) for(int i=0;i<4;i++) {
+                detailed=b; heating=h; sample=i;
+                preview();
+                char file[64];
+                snprintf(file,sizeof file,"tank-%c-%d-%d.bmp",b?'B':'A',h,i);
+                capture(file);
+            }
+            return 0;
+        }
+        preview();
+    } else
+#endif
     if(live) ui::startLive();
     using S = ui::State;
     constexpr S scenarios[] = {S::Sleep,S::Heating,S::Ready,S::Offline,S::Disconnected};
@@ -907,6 +962,9 @@ int main(int argc, char **argv) {
             }
         } else
 #endif
+#ifdef CORE2_DEMO
+        if(active) ui::wakeInput();
+#endif
         advance(now-last);
         last = now;
         SDL_Event e;
@@ -931,6 +989,16 @@ int main(int argc, char **argv) {
             if (e.type == SDL_KEYDOWN && !down) {
                 auto k = e.key.keysym.sym;
 #ifdef CORE2_DEMO
+                if(active) {
+                    if(e.key.repeat) continue;
+                    if(k==SDLK_LEFT || k==SDLK_RIGHT) detailed=!detailed;
+                    else if(k==SDLK_UP || k==SDLK_DOWN) sample=(sample+(k==SDLK_UP?3:1))%4;
+                    else if(k==SDLK_h) heating=!heating;
+                    else if(k==SDLK_ESCAPE) running=false;
+                    else if(k==SDLK_0) SDL_SetWindowSize(window,W,H+strip);
+                    preview();
+                    continue;
+                }
                 if(!e.key.repeat && k==SDLK_p) ui::wakeInput(true);
                 if(!e.key.repeat && k>=SDLK_a && k<=SDLK_c && ui::wakeInput())
                     demo::press(demo::Button(k-SDLK_a));
@@ -949,6 +1017,17 @@ int main(int argc, char **argv) {
             if (e.type == SDL_MOUSEMOTION) pointer = {e.motion.x,e.motion.y};
             if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
                 && e.button.button == SDL_BUTTON_LEFT) {
+#ifdef CORE2_DEMO
+                if(active && !down && e.button.y>=H) {
+                    if(e.type==SDL_MOUSEBUTTONDOWN) {
+                        if(e.button.x<156) detailed=!detailed;
+                        else if(e.button.x<240) sample=(sample+1)%4;
+                        else heating=!heating;
+                        preview();
+                    }
+                    continue;
+                }
+#endif
                 pointer = {e.button.x,e.button.y};
                 press(e.type == SDL_MOUSEBUTTONDOWN);
             }
@@ -970,7 +1049,14 @@ int main(int argc, char **argv) {
 #endif
             SDL_UpdateTexture(texture,nullptr,pixels,W*4);
             SDL_RenderClear(renderer);
-            SDL_RenderCopy(renderer,texture,nullptr,nullptr);
+            SDL_Rect panel{0,0,W,H};
+            SDL_RenderCopy(renderer,texture,nullptr,&panel);
+#ifdef CORE2_DEMO
+            if(active) {
+                SDL_Rect footer{0,H,W,strip};
+                SDL_RenderCopy(renderer,switcher,nullptr,&footer);
+            }
+#endif
             SDL_RenderPresent(renderer);
             dirty = false;
         }
