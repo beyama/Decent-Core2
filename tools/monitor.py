@@ -1,5 +1,6 @@
 """Display Core2 diagnostic events without sending machine commands."""
 import argparse
+import re
 import sys
 import time
 
@@ -12,7 +13,11 @@ def events(lines, topic):
     allowed = prefixes.get(topic, ("CORE2 ", "LINK ") + prefixes["weighing"] + prefixes["workflow"])
     for raw in lines:
         line = raw.decode("utf-8", errors="replace").strip()
-        if line.startswith(allowed):
+        if not line.startswith(allowed):
+            continue
+        # The ESP diagnostic console shares this UART. Drop interleaved lines.
+        fields = line.split()[3 if line.startswith("CORE2 ") else 1:]
+        if fields and all(re.fullmatch(r"[a-zA-Z0-9]+=[a-zA-Z0-9_.-]+", field) for field in fields):
             yield line
 
 
