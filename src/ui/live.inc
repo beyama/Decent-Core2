@@ -301,23 +301,53 @@ int used=0;
 #include "controls.inc"
 #endif
 #ifdef CORE2_DEMO
-void prototypeTank(bool large) {
+void prototypeTank() {
     using namespace tankPrototype;
     int ml=levels[sample];
     unsigned ink=ml<0 ? muted : ml<250 ? 0xff6961 : ml<=500 ? 0xffd660 : mint;
-    int x=large?(ml<0?249:217):208, y=large?46:8, w=large?24:18, h=large?28:20;
-    auto vessel=box(x,y,w,h,bg,large?5:4);
-    lv_obj_set_style_border_width(vessel,2,0);
-    lv_obj_set_style_border_color(vessel,lv_color_hex(ink),0);
-    box(x-1,y,w+2,2,ink,1);
-    if(ml<0) label(vessel,"?",&lv_font_montserrat_14,ink,LV_ALIGN_CENTER);
-    else {
-        // Exaggerate low levels so red and yellow remain distinct at 20 px.
-        int fill=std::max(ml<250?2:ml<=500?4:6,(ml*(h-8)+1029)/2058);
-        box(x+4,y+h-4-fill,w-8,fill,ink,1);
+    if(shape==0) {
+        auto vessel=box(208,8,18,20,bg,4);
+        lv_obj_set_style_border_width(vessel,2,0);
+        lv_obj_set_style_border_color(vessel,lv_color_hex(ink),0);
+        box(207,8,20,2,ink,1);
+        if(ml<0) label(vessel,"?",&lv_font_montserrat_14,ink,LV_ALIGN_CENTER);
+        else {
+            int fill=std::max(ml<250?2:ml<=500?4:6,(ml*12+1029)/2058);
+            box(212,24-fill,10,fill,ink,1);
+        }
+        return;
     }
-    if(large && ml>=0)
-        label(screen,names[sample],&lv_font_montserrat_14,ink,LV_ALIGN_TOP_RIGHT,-10,52);
+    // Supersample the silhouettes at their actual display size.
+    static uint32_t pixels[24*20];
+    auto icon=lv_canvas_create(screen);
+    lv_canvas_set_buffer(icon,pixels,24,20,LV_COLOR_FORMAT_XRGB8888);
+    lv_obj_set_pos(icon,205,8);
+    lv_obj_remove_flag(icon,LV_OBJ_FLAG_CLICKABLE);
+    for(int row=0;row<20;row++) for(int col=0;col<24;col++) {
+        int covered=0;
+        for(int i=0;i<64;i++) {
+            double x=col+(i%8+.5)/8-12, y=row+(i/8+.5)/8;
+            double d;
+            if(shape==3) d=10-std::hypot(x,y-10);
+            else {
+                bool wide=shape==1;
+                if(y<(wide?2:0)) continue;
+                double side=wide?12:10-.15*y;
+                double bottom=wide?18:20;
+                double r=wide?5:4;
+                double dx=std::abs(x)-side+r, dy=y-bottom+r;
+                d=r-std::hypot(std::max(0.,dx),std::max(0.,dy))-std::min(0.,std::max(dx,dy));
+            }
+            double surface=(shape==1?14.5:16.5)-(ml<250?2:ml<=500?5:9);
+            double wave=(ml<250?.85:1.55)*std::sin(x*(shape==1?.36:.44));
+            if(d>=0 && (d<1.8 || (ml>=0 && d>=3.3 && y>=surface-wave))) covered++;
+        }
+        auto channel=[&](int shift) {
+            return ((((ink>>shift)&255)*covered+((bg>>shift)&255)*(64-covered)+32)/64)<<shift;
+        };
+        pixels[row*24+col]=0xff000000|channel(16)|channel(8)|channel(0);
+    }
+    if(ml<0) label(icon,"?",&lv_font_montserrat_14,ink,LV_ALIGN_CENTER);
 }
 #endif
 void liveOverview() {
@@ -329,8 +359,7 @@ void liveOverview() {
     int profileWidth=300;
 #ifdef CORE2_DEMO
     if(tankPrototype::active && preparing()) {
-        if(tankPrototype::detailed) profileWidth=195;
-        prototypeTank(tankPrototype::detailed);
+        prototypeTank();
     }
 #endif
     auto p=key(10,38,profileWidth,45,"",editable ? +[](lv_event_t*){page=0;change(S::Profiles);} : nullptr);

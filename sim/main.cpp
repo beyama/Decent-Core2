@@ -892,8 +892,8 @@ int main(int argc, char **argv) {
 #ifdef CORE2_DEMO
     char caption[128];
     auto preview=[&] {
-        snprintf(caption,sizeof caption,"Tank %s  |  %s  |  %s  •  ← → Layout    ↑ ↓ Level    H Heat",
-                 detailed?"B":"A",names[sample],heating?"Heating":"Idle");
+        snprintf(caption,sizeof caption,"Tank %s  |  %s  |  %s  •  ← → Shape    ↑ ↓ Level    H Heat",
+                 shapes[shape],names[sample],heating?"Heating":"Idle");
         title=caption;
         SDL_SetWindowTitle(window,title);
         ui::startLive();
@@ -912,7 +912,7 @@ int main(int argc, char **argv) {
             lv_obj_align(l,LV_ALIGN_CENTER,x-W/2,0);
         };
         item(15,LV_SYMBOL_LEFT);
-        item(78,detailed?"B  Detail":"A  Compact");
+        item(78,shapes[shape]);
         item(142,LV_SYMBOL_RIGHT);
         item(199,names[sample]);
         item(277,heating?"Heating":"Idle");
@@ -923,13 +923,17 @@ int main(int argc, char **argv) {
     };
     if(active) {
         if(std::getenv("TANK_CAPTURE")) {
-            for(bool b:{false,true}) for(bool h:{false,true}) for(int i=0;i<4;i++) {
-                detailed=b; heating=h; sample=i;
+            auto sheet=SDL_CreateRGBSurfaceWithFormat(0,320,16*32,32,SDL_PIXELFORMAT_RGB888);
+            for(int b=0;b<4;b++) for(bool h:{false,true}) for(int i=0;i<4;i++) {
+                shape=b; heating=h; sample=i;
                 preview();
                 char file[64];
-                snprintf(file,sizeof file,"tank-%c-%d-%d.bmp",b?'B':'A',h,i);
+                snprintf(file,sizeof file,"tank-%c-%d-%d.bmp",'A'+b,h,i);
                 capture(file);
+                if(h) std::memcpy(static_cast<uint32_t*>(sheet->pixels)+(i*4+b)*32*W,pixels,32*W*4);
             }
+            SDL_SaveBMP(sheet,"tank-shapes.bmp");
+            SDL_FreeSurface(sheet);
             return 0;
         }
         preview();
@@ -991,11 +995,12 @@ int main(int argc, char **argv) {
 #ifdef CORE2_DEMO
                 if(active) {
                     if(e.key.repeat) continue;
-                    if(k==SDLK_LEFT || k==SDLK_RIGHT) detailed=!detailed;
+                    if(k==SDLK_LEFT || k==SDLK_RIGHT) shape=(shape+(k==SDLK_LEFT?3:1))%4;
                     else if(k==SDLK_UP || k==SDLK_DOWN) sample=(sample+(k==SDLK_UP?3:1))%4;
                     else if(k==SDLK_h) heating=!heating;
                     else if(k==SDLK_ESCAPE) running=false;
                     else if(k==SDLK_0) SDL_SetWindowSize(window,W,H+strip);
+                    else if(k==SDLK_2) SDL_SetWindowSize(window,W*2,(H+strip)*2);
                     preview();
                     continue;
                 }
@@ -1020,7 +1025,7 @@ int main(int argc, char **argv) {
 #ifdef CORE2_DEMO
                 if(active && !down && e.button.y>=H) {
                     if(e.type==SDL_MOUSEBUTTONDOWN) {
-                        if(e.button.x<156) detailed=!detailed;
+                        if(e.button.x<156) shape=(shape+(e.button.x<40?3:1))%4;
                         else if(e.button.x<240) sample=(sample+1)%4;
                         else heating=!heating;
                         preview();
