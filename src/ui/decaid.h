@@ -6,7 +6,35 @@
 
 namespace decaid {
 enum class Action { Wake, Sleep, Tare, Apply, WaterTemp, WaterVolume, SteamFlow, SteamTime, RinseTime };
+enum class TankBand { Unknown, Red, Yellow, Green };
+inline TankBand tankBand(TankBand previous,int ml) {
+    if(ml<(previous==TankBand::Red ? 300 : 250)) return TankBand::Red;
+    bool recovering=previous==TankBand::Red || previous==TankBand::Yellow;
+    return ml<=(recovering ? 550 : 500) ? TankBand::Yellow : TankBand::Green;
+}
+struct Tank {
+    int ml=-1;
+    TankBand band=TankBand::Unknown;
+
+    void sample(double mm) {
+        // Streamline v0.2.60, src/modules/waterTank.js. Total estimated tank contents.
+        static constexpr int contents[]={
+            0, 16, 43, 70, 97, 124, 151, 179, 206, 233,
+            261, 288, 316, 343, 371, 398, 426, 453, 481, 509,
+            537, 564, 592, 620, 648, 676, 704, 732, 760, 788,
+            816, 844, 872, 900, 929, 957, 985, 1013, 1042, 1070,
+            1104, 1138, 1172, 1207, 1242, 1277, 1312, 1347, 1382, 1417,
+            1453, 1488, 1523, 1559, 1594, 1630, 1665, 1701, 1736, 1772,
+            1808, 1843, 1879, 1915, 1951, 1986, 2022, 2058
+        };
+        if(!std::isfinite(mm) || mm<0) return;
+        ml=contents[std::lround(std::min(mm,67.0))];
+        band=tankBand(band,ml);
+    }
+};
 struct Snapshot {
+    Tank tank;
+    bool autoRefill=false;
     std::string state, substate, profile, hash, error, result, audit, reason;
     std::vector<std::string> profiles, ids, favorites;
     double pressure = NAN, flow = NAN, temperature = NAN, grams = NAN, dose = 0, target = 0;

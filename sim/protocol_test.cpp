@@ -32,6 +32,32 @@ int main(int argc,char** argv) {
         }
         return 0;
     }
+    Tank tank;
+    assert(tank.ml==-1 && tank.band==TankBand::Unknown);
+    tank.sample(10);
+    assert(tank.ml==261 && tank.band==TankBand::Yellow);
+    using Band=TankBand;
+    for(auto prior:{Band::Unknown,Band::Green,Band::Yellow,Band::Red}) {
+        for(int ml:{249,250,251,299,300,301,499,500,501,549,550,551}) {
+            Band expected;
+            if(ml<250) expected=Band::Red;
+            else if(ml<300 && prior==Band::Red) expected=Band::Red;
+            else if(ml<=500) expected=Band::Yellow;
+            else if(ml<=550 && (prior==Band::Red || prior==Band::Yellow)) expected=Band::Yellow;
+            else expected=Band::Green;
+            assert(tankBand(prior,ml)==expected);
+        }
+    }
+    tank.sample(9);
+    tank.sample(10);
+    assert(tank.ml==261 && tank.band==Band::Red);
+    tank.sample(67);
+    assert(tank.ml==2058 && tank.band==Band::Green);
+    tank.sample(0);
+    assert(tank.ml==0 && tank.band==Band::Red);
+    tank={};
+    tank.sample(10);
+    assert(tank.band==Band::Yellow);
     Snapshot scale;
     scale.scaleStatus(true);
     assert(scale.scaleConnected && !scale.scale && !scale.samples);
