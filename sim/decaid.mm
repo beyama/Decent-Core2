@@ -45,6 +45,11 @@ id parse(NSData *bytes) {
     if (!bytes || bytes.length > 8000000) return nil;
     return [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
 }
+NSDictionary *decodeFrame(NSURLSessionWebSocketMessage *msg) {
+    NSData *bytes = msg.type == NSURLSessionWebSocketMessageTypeString ?
+        [msg.string dataUsingEncoding:NSUTF8StringEncoding] : msg.data;
+    return object(parse(bytes));
+}
 double measure(id v) { return [v isKindOfClass:NSNumber.class] ? [v doubleValue] : NAN; }
 #include "session.inc"
 void later(int seconds, dispatch_block_t callback) {
@@ -85,9 +90,7 @@ void receiveWater(NSURLSessionWebSocketTask *socket) {
             });
             return;
         }
-        NSData *bytes = msg.type == NSURLSessionWebSocketMessageTypeString ?
-            [msg.string dataUsingEncoding:NSUTF8StringEncoding] : msg.data;
-        id level=object(parse(bytes))[@"currentLevel"];
+        id level=decodeFrame(msg)[@"currentLevel"];
         std::lock_guard lock(guard);
         if(socket!=waterSocket) return;
         if(!boolean(level)) data.tank.sample(measure(level));
@@ -114,7 +117,7 @@ void machine(NSDictionary *frame, bool streamed = false) {
     if (streamed) {streamAt = nowAtInput(); ++data.frames;}
     if (!streamed && nowAtInput()-streamAt < std::chrono::seconds(2)) return;
     data.state = name.UTF8String;
-    if(waterSocket && (data.state=="sleeping" || nowAtInput()-machineAt>std::chrono::seconds(5))) stopWater();
+    if(waterSocket && (data.state=="sleeping" || nowAtInput()-machineAt>std::chrono::milliseconds(machineTimeoutMs))) stopWater();
     if(streamed && !recording && !replaying && data.state!="sleeping" && !waterSocket) {
         startWater();
         machineInfo(machineSession);
@@ -318,9 +321,7 @@ void receive(NSURLSessionWebSocketTask *socket, bool scale) {
             later(3,^{stream(scale);});
             return;
         }
-        NSData *bytes = msg.type == NSURLSessionWebSocketMessageTypeString ?
-            [msg.string dataUsingEncoding:NSUTF8StringEncoding] : msg.data;
-        NSDictionary *frame = object(parse(bytes));
+        NSDictionary *frame = decodeFrame(msg);
         {
             std::lock_guard lock(guard);
             if (!scale) {
@@ -489,8 +490,10 @@ void auditShot(bool start) {
 Snapshot read() {
     std::lock_guard lock(guard);
     auto now = nowAtInput();
+    bool expired=now-machineAt > std::chrono::milliseconds(machineTimeoutMs);
+    if(expired && waterSocket) stopWater();
     Snapshot s = data;
-    if (now-machineAt > std::chrono::seconds(5)) s.state.clear();
+    if(expired) s.state.clear();
     if (now-streamAt > std::chrono::seconds(1)) {
         s.pressure=s.flow=s.temperature=s.steamTemperature=s.mixTarget=NAN;
     }

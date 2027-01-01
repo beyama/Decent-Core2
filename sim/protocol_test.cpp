@@ -11,27 +11,7 @@ JsonDocument parse(const std::string& path,std::istream& stream) {
     assert(!error);
     return doc;
 }
-int main(int argc,char** argv) {
-    Snapshot s;
-    if(argc==2) {
-        std::string path=argv[1];
-        auto doc=parse(path,std::cin);
-        if(path=="profiles") {
-            profileList(s,doc.as<Json>());
-            assert(!s.ids.empty() && s.ids.size()==doc.size() && doc[0]["profile"]["steps"].isNull());
-            std::cout << s.ids.size() << " entries\n";
-        } else if(path=="machine/state") {
-            machine(s,doc.as<Json>());
-            assert(!s.state.empty() && std::isfinite(s.temperature));
-        } else if(path=="workflow") {
-            workflow(s,doc.as<Json>());
-            assert(s.workflow && s.waterTemp>=0 && s.steamFlow>=0 && doc["profile"]["steps"].isNull());
-        } else if(path=="shots?limit=1") {
-            assert(doc["items"].is<JsonArray>());
-            if(doc["items"].size()) assert(doc["items"][0]["workflow"]["profileHash"].is<const char*>());
-        }
-        return 0;
-    }
+void testTank() {
     Tank tank;
     assert(tank.ml==-1 && tank.band==TankBand::Unknown);
     tank.sample(10);
@@ -115,6 +95,39 @@ int main(int argc,char** argv) {
     subscription.machineState(supply,"");
     assert(!supply.autoRefill);
     assert(supply.tank.ml==-1 && supply.tank.band==Band::Unknown);
+    subscription.machineState(supply,"idle");
+    auto previous=subscription.generation;
+    water(previous,R"({"currentLevel":9})");
+    subscription.expireMachine(supply,5000);
+    assert(supply.tank.ml==233);
+    subscription.expireMachine(supply,5001);
+    subscription.machineState(supply,"idle");
+    water(previous,R"({"currentLevel":9})");
+    assert(supply.tank.ml==-1);
+    water(subscription.generation,R"({"currentLevel":10})");
+    assert(supply.tank.band==Band::Yellow);
+}
+int main(int argc,char** argv) {
+    Snapshot s;
+    if(argc==2) {
+        std::string path=argv[1];
+        auto doc=parse(path,std::cin);
+        if(path=="profiles") {
+            profileList(s,doc.as<Json>());
+            assert(!s.ids.empty() && s.ids.size()==doc.size() && doc[0]["profile"]["steps"].isNull());
+            std::cout << s.ids.size() << " entries\n";
+        } else if(path=="machine/state") {
+            machine(s,doc.as<Json>());
+            assert(!s.state.empty() && std::isfinite(s.temperature));
+        } else if(path=="workflow") {
+            workflow(s,doc.as<Json>());
+            assert(s.workflow && s.waterTemp>=0 && s.steamFlow>=0 && doc["profile"]["steps"].isNull());
+        } else if(path=="shots?limit=1") {
+            assert(doc["items"].is<JsonArray>());
+            if(doc["items"].size()) assert(doc["items"][0]["workflow"]["profileHash"].is<const char*>());
+        }
+        return 0;
+    }
     Snapshot scale;
     scale.scaleStatus(true);
     assert(scale.scaleConnected && !scale.scale && !scale.samples);
@@ -126,6 +139,7 @@ int main(int argc,char** argv) {
     assert(scale.scale && scale.grams==0 && scale.samples==2);
     scale.scaleStatus(false);
     assert(!scale.scale && !scale.scaleConnected && scale.scaleLosses==1);
+    testTank();
     std::istringstream rows(R"([{"id":"profile:stock","profile":{"title":"Adaptive v2"},"isDefault":true},
       {"id":"profile:custom","profile":{"title":"Adaptive v2","target_weight":36,"steps":[]}},
       {"id":"profile:test","profile":{"title":"TurboTurbo"}},{"id":"../","profile":{"title":"Bad"}}])");

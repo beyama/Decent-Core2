@@ -45,6 +45,9 @@ struct TankSubscription {
         }
         active=awake;
     }
+    void expireMachine(Snapshot& s,uint32_t machineAge) {
+        if(machineAge>machineTimeoutMs) machineState(s,"");
+    }
     bool info(Snapshot& s,unsigned machineSession,Json frame) {
         auto kit=frame["extra"]["refillKit"];
         if(!active || machineSession!=session || !kit.is<bool>()) return false;

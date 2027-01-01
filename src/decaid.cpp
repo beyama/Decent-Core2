@@ -126,6 +126,12 @@ bool catalogGet(const std::string& path,JsonDocument& result) {
     responseFilter(path,filter);
     return !filter.overflowed() && !deserializeJson(result,r,DeserializationOption::Filter(filter));
 }
+bool decodeFrame(int32_t type,void* raw,JsonDocument& doc) {
+    if(type!=WEBSOCKET_EVENT_DATA) return false;
+    auto& e=*static_cast<esp_websocket_event_data_t*>(raw);
+    if((e.op_code!=1 && e.op_code!=2) || e.data_len!=e.payload_len || !e.data_len) return false;
+    return !deserializeJson(doc,e.data_ptr,e.data_len);
+}
 void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
     bool scale=arg!=nullptr;
     if(type==WEBSOCKET_EVENT_DISCONNECTED || type==WEBSOCKET_EVENT_CLOSED) {
@@ -141,17 +147,16 @@ void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
         }
         return;
     }
-    if(type!=WEBSOCKET_EVENT_DATA) return;
-    auto& e=*static_cast<esp_websocket_event_data_t*>(raw);
-    if((e.op_code!=1 && e.op_code!=2) || e.data_len!=e.payload_len || !e.data_len) return;
     JsonDocument doc(&ram);
-    if(deserializeJson(doc,e.data_ptr,e.data_len)) return;
+    if(!decodeFrame(type,raw,doc)) return;
     Lock lock(guard);
     if(!scale) {
         if(doc["state"].isNull()) return;
+        auto now=millis();
+        tank.expireMachine(data,now-machineAt);
         machine(data,doc.as<Json>());
         tank.machineState(data,data.state);
-        streamAt=machineAt=millis();
+        streamAt=machineAt=now;
         data.error.clear();
         ++data.frames;
     } else {
@@ -170,11 +175,8 @@ void tankEvent(void* arg,esp_event_base_t,int32_t type,void* raw) {
         tank.lost(data,source);
         return;
     }
-    if(type!=WEBSOCKET_EVENT_DATA) return;
-    auto& e=*static_cast<esp_websocket_event_data_t*>(raw);
-    if((e.op_code!=1 && e.op_code!=2) || e.data_len!=e.payload_len || !e.data_len) return;
     JsonDocument doc(&ram);
-    if(deserializeJson(doc,e.data_ptr,e.data_len)) return;
+    if(!decodeFrame(type,raw,doc)) return;
     Lock lock(guard);
     tank.water(data,source,doc.as<Json>());
 }
@@ -466,10 +468,12 @@ void stateWorker(void*) {
         if(!WiFi.isConnected() || data.frames!=frames) continue;
         auto state=doc["state"].as<Json>();
         const char* name=state["state"] | (state | "");
+        auto now=millis();
+        tank.expireMachine(data,now-machineAt);
         if(code==200 && *name) {
             machine(data,doc.as<Json>());
             if(data.state=="sleeping") tank.machineState(data,data.state);
-            machineAt=millis();
+            machineAt=now;
             data.error.clear();
             ++data.statePolls;
         } else {
@@ -544,13 +548,14 @@ void send(Action a,int i,int d,int t,int v) {
 Snapshot read() {
     if(network::demo()) return simulation::read();
     Lock lock(guard);
-    Snapshot s=data;
     auto now=millis();
+    tank.expireMachine(data,now-machineAt);
+    Snapshot s=data;
     s.machineAge=now-machineAt;
     s.battery=network::batteryLevel();
     s.wifi=WiFi.isConnected();
     if(!s.wifi) s.error="WLAN getrennt";
-    if(!s.wifi || now-machineAt>5000) s.state.clear();
+    if(!s.wifi || s.machineAge>machineTimeoutMs) s.state.clear();
     if(s.wifi && s.state.empty() && s.workflow && now-workflowAt<=6000 &&
        s.error!="Getrennt") s.error="Keine Maschinendaten";
     if(!data.frames || now-streamAt>1000) s.pressure=s.flow=s.temperature=s.steamTemperature=s.mixTarget=NAN;

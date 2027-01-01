@@ -304,11 +304,15 @@ void tankIndicator() {
     using Band=decaid::TankBand;
     auto band=device.tank.band;
     int ml=device.tank.ml;
-    unsigned ink=band==Band::Unknown ? muted : band==Band::Red ? 0xff6961 :
-                 band==Band::Yellow ? 0xffd660 : mint;
     // Reserve distinct low fill heights even when the bands overlap on refill.
-    float fill=band==Band::Red ? 1.f+ml/200.f :
-               band==Band::Yellow ? 4.5f+(ml-250)/200.f : 7.f+(ml-500)/310.f;
+    struct Water { unsigned ink; float fill,wave; };
+    Water water{muted,0,0};
+    switch(band) {
+        case Band::Unknown: break;
+        case Band::Red: water={0xff6961,1.f+ml/200.f,.85f}; break;
+        case Band::Yellow: water={0xffd660,4.5f+(ml-250)/200.f,1.55f}; break;
+        case Band::Green: water={mint,7.f+(ml-500)/310.f,1.55f}; break;
+    }
     static uint32_t pixels[24*20];
     auto icon=lv_canvas_create(screen);
     lv_canvas_set_buffer(icon,pixels,24,20,LV_COLOR_FORMAT_XRGB8888);
@@ -317,7 +321,7 @@ void tankIndicator() {
     // Supersample the open rim and rounded base at native size.
     float surface[24];
     for(int col=0;col<24;++col)
-        surface[col]=14.5f-fill-(band==Band::Red ? .85f : 1.55f)*std::sin((col-11.5f)*.36f);
+        surface[col]=14.5f-water.fill-water.wave*std::sin((col-11.5f)*.36f);
     for(int row=0;row<20;++row) for(int col=0;col<24;++col) {
         int covered=0;
         for(int i=0;i<16;++i) {
@@ -326,15 +330,15 @@ void tankIndicator() {
             float dx=std::max(0.f,std::abs(x)-7), dy=std::max(0.f,y-13);
             float r2=dx*dx+dy*dy;
             bool wall=r2<=25 && r2>=3.2f*3.2f;
-            bool water=ml>0 && r2<=1.7f*1.7f && y>=surface[col];
-            if(wall || water) ++covered;
+            bool submerged=ml>0 && r2<=1.7f*1.7f && y>=surface[col];
+            if(wall || submerged) ++covered;
         }
         auto channel=[&](int shift) {
-            return ((((ink>>shift)&255)*covered+((bg>>shift)&255)*(16-covered)+8)/16)<<shift;
+            return ((((water.ink>>shift)&255)*covered+((bg>>shift)&255)*(16-covered)+8)/16)<<shift;
         };
         pixels[row*24+col]=0xff000000|channel(16)|channel(8)|channel(0);
     }
-    if(band==Band::Unknown) label(icon,"?",&lv_font_montserrat_14,ink,LV_ALIGN_CENTER);
+    if(band==Band::Unknown) label(icon,"?",&lv_font_montserrat_14,water.ink,LV_ALIGN_CENTER);
 }
 
 void liveOverview() {

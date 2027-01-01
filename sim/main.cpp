@@ -795,9 +795,12 @@ int main(int argc, char **argv) {
         advance(250);
         return ui::state()==ui::State::Offline ? 0 : 2;
     }
+    auto connectLoopback=[](const std::string& port) {
+        return !port.empty() && port.find_first_not_of("0123456789")==std::string::npos &&
+               decaid::connect(("127.0.0.1:"+port).c_str());
+    };
     if (argc==3 && !std::strcmp(argv[1],"--test-tank")) {
-        if (std::string(argv[2]).find_first_not_of("0123456789")!=std::string::npos) return 1;
-        if (!decaid::connect((std::string("127.0.0.1:")+argv[2]).c_str())) return 1;
+        if(!connectLoopback(argv[2])) return 1;
         while(std::getchar()!=EOF) {
             auto d=decaid::read();
             std::printf("%s %d %d %u %u\n",d.state.empty() ? "-" : d.state.c_str(),
@@ -807,8 +810,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc==3 && !std::strcmp(argv[1],"--test-live")) {
-        if (std::string(argv[2]).find_first_not_of("0123456789")!=std::string::npos) return 1;
-        if (!decaid::connect((std::string("127.0.0.1:")+argv[2]).c_str())) return 1;
+        if(!connectLoopback(argv[2])) return 1;
         init();
         ui::startLive();
         auto waitFor=[](auto ready){

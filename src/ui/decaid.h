@@ -6,6 +6,7 @@
 
 namespace decaid {
 enum class Action { Wake, Sleep, Tare, Apply, WaterTemp, WaterVolume, SteamFlow, SteamTime, RinseTime };
+constexpr unsigned machineTimeoutMs=5000;
 enum class TankBand { Unknown, Red, Yellow, Green };
 inline TankBand tankBand(TankBand previous,int ml) {
     if(ml<(previous==TankBand::Red ? 300 : 250)) return TankBand::Red;

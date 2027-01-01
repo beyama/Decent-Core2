@@ -172,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def send_frame(self, obj):
-        frame = json.dumps(obj,separators=(',',':')).encode()
+        frame = obj if isinstance(obj,bytes) else json.dumps(obj,separators=(',',':')).encode()
         size=len(frame)
         header=bytes([129,size]) if size<126 else bytes([129,126])+size.to_bytes(2,"big")
         self.wfile.write(header+frame)
@@ -185,6 +185,9 @@ testing_tank = False
 
 def test_tank(client):
     global state, refill_kit
+    def check_read_only(water):
+        assert not select.select([water], [], [], 0)[0], "Unexpected client data on water socket"
+
     def expect(state, ml, auto=False):
         deadline = time.monotonic() + 5
         while True:
@@ -199,11 +202,12 @@ def test_tank(client):
     reports, water = subscriptions.get(timeout=5)
     reports.put({"currentLevel":10})
     expect("idle",261)
-    invalid = [{}, {"currentLevel":None}, {"currentLevel":"20"}, {"currentLevel":True}]
+    invalid = [b'{"currentLevel":20', {}, {"currentLevel":None}, {"currentLevel":"20"}, {"currentLevel":True}]
     for report in invalid:
         reports.put(report)
     time.sleep(.25)
     expect("idle",261)
+    check_read_only(water)
     reports.put(None)
     expect("idle",-1)
     reports, water = subscriptions.get(timeout=5)
@@ -214,6 +218,7 @@ def test_tank(client):
     reports.put({"currentLevel":20})
     expect("idle",537)
     for loss in ("sleep","disconnect"):
+        check_read_only(water)
         if loss == "sleep":
             state = "sleeping"
             expect("sleeping",-1)
@@ -234,9 +239,9 @@ def test_tank(client):
     time.sleep(16)  # No water changes while machine and scale keep streaming.
     after_frames, after_samples = expect("idle",261)
     assert after_frames > frames and after_samples > samples
-    assert not select.select([water], [], [], 0)[0], "Unexpected client data on water socket"
     refill_kit = True
     expect("idle",261,True)
+    check_read_only(water)
     reports.put(None)
     assert not events
 
