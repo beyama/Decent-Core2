@@ -26,6 +26,35 @@ inline void responseFilter(const std::string& path,JsonDocument& filter) {
     } else filter.set(true);
 }
 inline double measure(Json v) {return v.is<double>() ? v.as<double>() : NAN;}
+struct TankSubscription {
+    // A tank reconnect replaces just the water stream. Machine info remains valid
+    // until the machine sleeps or its own connection ends.
+    unsigned session=0,generation=0;
+    bool active=false;
+    void lost(Snapshot& s,unsigned source) {
+        if(source!=generation) return;
+        ++generation;
+        s.tank={};
+    }
+    void machineState(Snapshot& s,const std::string& state) {
+        bool awake=!state.empty() && state!="sleeping";
+        if(active && !awake) {
+            lost(s,generation);
+            ++session;
+            s.autoRefill=false;
+        }
+        active=awake;
+    }
+    bool info(Snapshot& s,unsigned machineSession,Json frame) {
+        auto kit=frame["extra"]["refillKit"];
+        if(!active || machineSession!=session || !kit.is<bool>()) return false;
+        s.autoRefill=kit.as<bool>();
+        return true;
+    }
+    void water(Snapshot& s,unsigned source,Json frame) {
+        if(active && source==generation) s.tank.sample(measure(frame["currentLevel"]));
+    }
+};
 inline void machine(Snapshot& s,Json f) {
     auto state=f["state"];
     s.state=state["state"] | (state | "");
