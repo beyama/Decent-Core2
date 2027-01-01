@@ -19,6 +19,8 @@ std::string host;
 std::mutex guard;
 using Lock=std::lock_guard<std::mutex>;
 Snapshot data;
+TankSubscription tank;
+bool machineClosed=false;
 uint32_t machineAt,streamAt,scaleAt,workflowAt;
 unsigned scaleRevision=0;
 QueueHandle_t commands;
@@ -127,8 +129,11 @@ bool catalogGet(const std::string& path,JsonDocument& result) {
 void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
     bool scale=arg!=nullptr;
     if(type==WEBSOCKET_EVENT_DISCONNECTED || type==WEBSOCKET_EVENT_CLOSED) {
-        if(scale) {
-            Lock lock(guard);
+        Lock lock(guard);
+        if(!scale) {
+            tank.machineState(data,"");
+            if(type==WEBSOCKET_EVENT_CLOSED) machineClosed=true;
+        } else {
             // The socket to Decaid is not the Bluetooth link to the scale.
             data.scale=false;
             data.grams=NAN;
@@ -145,6 +150,7 @@ void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
     if(!scale) {
         if(doc["state"].isNull()) return;
         machine(data,doc.as<Json>());
+        tank.machineState(data,data.state);
         streamAt=machineAt=millis();
         data.error.clear();
         ++data.frames;
@@ -157,22 +163,81 @@ void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
         } else if(doc["status"]=="connected") data.scaleStatus(true);
     }
 }
-esp_websocket_client_handle_t stream(bool scale) {
+void tankEvent(void* arg,esp_event_base_t,int32_t type,void* raw) {
+    auto source=*static_cast<unsigned*>(arg);
+    if(type==WEBSOCKET_EVENT_DISCONNECTED || type==WEBSOCKET_EVENT_CLOSED) {
+        Lock lock(guard);
+        tank.lost(data,source);
+        return;
+    }
+    if(type!=WEBSOCKET_EVENT_DATA) return;
+    auto& e=*static_cast<esp_websocket_event_data_t*>(raw);
+    if((e.op_code!=1 && e.op_code!=2) || e.data_len!=e.payload_len || !e.data_len) return;
+    JsonDocument doc(&ram);
+    if(deserializeJson(doc,e.data_ptr,e.data_len)) return;
+    Lock lock(guard);
+    tank.water(data,source,doc.as<Json>());
+}
+esp_websocket_client_handle_t stream(const char* path,esp_event_handler_t handler,void* arg) {
     esp_websocket_client_config_t config{};
     config.host=host.c_str();
     config.port=8080;
     config.transport=WEBSOCKET_TRANSPORT_OVER_TCP;
-    config.path=scale?"/ws/v1/scale/snapshot":"/ws/v1/machine/snapshot";
+    config.path=path;
+    config.disable_auto_reconnect=handler==tankEvent;
     config.buffer_size=2048;
     config.task_stack=6144;
     auto socket=esp_websocket_client_init(&config);
     if(!socket) return nullptr;
-    if(esp_websocket_register_events(socket,WEBSOCKET_EVENT_ANY,event,scale?&data:nullptr)!=ESP_OK ||
+    if(esp_websocket_register_events(socket,WEBSOCKET_EVENT_ANY,handler,arg)!=ESP_OK ||
        esp_websocket_client_start(socket)!=ESP_OK) {
         esp_websocket_client_destroy(socket);
         return nullptr;
     }
     return socket;
+}
+// A stalled handshake or socket shutdown must never block machine or scale updates.
+// Keep the callback token unchanged until destroy has joined the socket task.
+void tankWorker(void*) {
+    esp_websocket_client_handle_t socket=nullptr;
+    unsigned source=0;
+    uint32_t checked=0;
+    unsigned session=0;
+    bool confirmed=false;
+    for(;;) {
+        delay(150);
+        unsigned generation;
+        bool active;
+        {
+            Lock lock(guard);
+            generation=tank.generation;
+            active=tank.active;
+            if(session!=tank.session) {
+                session=tank.session;
+                confirmed=false;
+                checked=0;
+            }
+        }
+        if(socket && generation!=source) {
+            esp_websocket_client_destroy(socket);
+            socket=nullptr;
+            if(active && checked) delay(1000);
+            continue; // Sleep or wake may have occurred during shutdown.
+        }
+        if(!active || !WiFi.isConnected()) continue;
+        if(!socket) {
+            source=generation;
+            socket=stream("/ws/v1/machine/waterLevels",tankEvent,&source);
+            if(!socket) delay(1000);
+        }
+        if(confirmed || (checked && millis()-checked<15000)) continue;
+        checked=millis();
+        JsonDocument doc(&ram);
+        if(catalogGet("machine/info",doc)) {
+            Lock lock(guard);
+            confirmed=tank.info(data,session,doc.as<Json>());
+        }
+    }
 }
 void pollWorkflow(JsonDocument& doc) {
     unsigned before;
@@ -218,13 +283,13 @@ void checkScale(esp_websocket_client_handle_t &socket) {
         restarted=millis();
     }
     if(socket) esp_websocket_client_destroy(socket);
-    socket=stream(true);
+    socket=stream("/ws/v1/scale/snapshot",event,&data);
 }
 
 // A full index can take several seconds on the Core2. It must not hold
 // up machine or workflow polling, even during startup or reconnection.
 void catalogWorker(void*) {
-    auto scaleSocket=stream(true);
+    auto scaleSocket=stream("/ws/v1/scale/snapshot",event,&data);
     bool retry=true;
     for(;;) {
         if(!WiFi.isConnected()) {
@@ -403,6 +468,7 @@ void stateWorker(void*) {
         const char* name=state["state"] | (state | "");
         if(code==200 && *name) {
             machine(data,doc.as<Json>());
+            if(data.state=="sleeping") tank.machineState(data,data.state);
             machineAt=millis();
             data.error.clear();
             ++data.statePolls;
@@ -413,7 +479,7 @@ void stateWorker(void*) {
     }
 }
 void worker(void*) {
-    stream(false);
+    auto socket=stream("/ws/v1/machine/snapshot",event,nullptr);
     uint32_t poll=0;
     JsonDocument doc(&ram);
     for(;;) {
@@ -422,11 +488,23 @@ void worker(void*) {
             background.reset();
             poll=0;
             Lock lock(guard);
+            tank.machineState(data,"");
             data.state.clear();
             data.scaleStatus(false);
             data.workflow=false;
             continue;
         }
+        bool restart;
+        {
+            Lock lock(guard);
+            restart=machineClosed;
+            machineClosed=false;
+        }
+        if(restart && socket) {
+            esp_websocket_client_destroy(socket);
+            socket=nullptr;
+        }
+        if(!socket) socket=stream("/ws/v1/machine/snapshot",event,nullptr);
         checkShot();
         if(poll && millis()-poll<2000) continue;
         poll=millis();
@@ -446,7 +524,9 @@ bool connect(const char* address) {
     if(!reader && xTaskCreate(worker,"decaid",10240,nullptr,1,&reader)!=pdPASS) return false;
     static TaskHandle_t status=nullptr;
     if(!status && xTaskCreate(stateWorker,"state",6144,nullptr,1,&status)!=pdPASS) return false;
-    return xTaskCreate(catalogWorker,"profiles",8192,nullptr,1,nullptr)==pdPASS;
+    if(xTaskCreate(catalogWorker,"profiles",8192,nullptr,1,nullptr)!=pdPASS) return false;
+    xTaskCreate(tankWorker,"tank",6144,nullptr,1,nullptr);
+    return true;
 }
 void send(Action a,int i,int d,int t,int v) {
     if(network::demo()) return simulation::send(a,i,d,t,v);
