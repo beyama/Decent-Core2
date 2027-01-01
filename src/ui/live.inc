@@ -197,18 +197,58 @@ void wakeScreen() {
     liveStatus=label(screen,"",&lv_font_montserrat_14,muted,LV_ALIGN_TOP_MID,0,200);
 }
 
+// Both status symbols use a 24 x 20 canvas with antialiased edges.
+template<class Shape>
+lv_obj_t* statusIcon(uint32_t *pixels,int left,unsigned ink,Shape inside) {
+    auto icon=lv_canvas_create(screen);
+    lv_canvas_set_buffer(icon,pixels,24,20,LV_COLOR_FORMAT_XRGB8888);
+    lv_obj_set_pos(icon,left,8);
+    lv_obj_remove_flag(icon,LV_OBJ_FLAG_CLICKABLE);
+    for(int row=0;row<20;++row) for(int col=0;col<24;++col) {
+        int covered=0;
+        for(int i=0;i<16;++i) {
+            float x=col+(i%4+.5f)/4-12, y=row+(i/4+.5f)/4;
+            if(inside(x,y)) ++covered;
+        }
+        auto channel=[&](int shift) {
+            return ((((ink>>shift)&255)*covered+((bg>>shift)&255)*(16-covered)+8)/16)<<shift;
+        };
+        pixels[row*24+col]=0xff000000|channel(16)|channel(8)|channel(0);
+    }
+    return icon;
+}
+
+void scaleIndicator() {
+    static uint32_t pixels[24*20];
+    unsigned ink=device.scale ? white : device.scaleConnected ? amber : 0xff4949;
+    statusIcon(pixels,12,ink,[](float x,float y) {
+        float u=std::abs(x);
+        float dx=std::max(0.f,u-7),dy=std::max(0.f,std::abs(y-10)-7);
+        if(dx*dx+dy*dy>9) return false;
+        if(y<11 || y>=18 || u>=9) return true;
+        // A three-pixel-wide digit keeps the readout legible at native size.
+        auto zero=[&](float left) {
+            float col=x-left;
+            return col>=0 && col<3 && y>=12 && y<17 &&
+                   (col<1 || col>=2 || y<13 || y>=16);
+        };
+        bool decimal=zero(-5) || zero(1) || (x>=-1 && x<0 && y>=16 && y<17);
+        bool buttons=u>=6 && u<8 && y>=14 && y<16;
+        return decimal || buttons;
+    });
+}
+
 void statusBar() {
     constexpr unsigned dim=0x69787c;
-    box(12,14,9,9,device.scale ? mint : device.scaleConnected ? amber : 0xff4949,5);
-    textAt("Waage",28,9,device.scaleConnected ? white : muted,&lv_font_montserrat_14);
-    if(device.simulated) textAt("Demo",88,10,blue,&lv_font_montserrat_14);
-    if(device.wifi>=0) textAt(LV_SYMBOL_WIFI,91,9,device.wifi ? white : dim);
+    scaleIndicator();
+    if(device.simulated) textAt("Demo",84,10,blue,&lv_font_montserrat_14);
+    if(device.wifi>=0) textAt(LV_SYMBOL_WIFI,84,9,device.wifi ? white : dim);
     if(device.battery>=0) {
         char s[32];
         const char *icon=device.battery>80?LV_SYMBOL_BATTERY_FULL:device.battery>55?LV_SYMBOL_BATTERY_3:
             device.battery>30?LV_SYMBOL_BATTERY_2:device.battery>10?LV_SYMBOL_BATTERY_1:LV_SYMBOL_BATTERY_EMPTY;
         snprintf(s,sizeof s,"%s %d%%",icon,device.battery);
-        textAt(s,device.simulated?144:123,9,device.battery<=15?coral:white,&lv_font_montserrat_14);
+        textAt(s,device.simulated?136:114,9,device.battery<=15?coral:white,&lv_font_montserrat_14);
     }
 }
 
@@ -314,30 +354,17 @@ void tankIndicator() {
         case Band::Green: water={mint,7.f+(ml-500)/310.f,1.55f}; break;
     }
     static uint32_t pixels[24*20];
-    auto icon=lv_canvas_create(screen);
-    lv_canvas_set_buffer(icon,pixels,24,20,LV_COLOR_FORMAT_XRGB8888);
-    lv_obj_set_pos(icon,205,8);
-    lv_obj_remove_flag(icon,LV_OBJ_FLAG_CLICKABLE);
-    // Supersample the open rim and rounded base at native size.
+    float level=16.5f-water.fill*1.22f;
     float surface[24];
     for(int col=0;col<24;++col)
-        surface[col]=14.5f-water.fill-water.wave*std::sin((col-11.5f)*.36f);
-    for(int row=0;row<20;++row) for(int col=0;col<24;++col) {
-        int covered=0;
-        for(int i=0;i<16;++i) {
-            float x=col+(i%4+.5f)/4-12, y=row+(i/4+.5f)/4;
-            if(y<2) continue;
-            float dx=std::max(0.f,std::abs(x)-7), dy=std::max(0.f,y-13);
-            float r2=dx*dx+dy*dy;
-            bool wall=r2<=25 && r2>=3.2f*3.2f;
-            bool submerged=ml>0 && r2<=1.7f*1.7f && y>=surface[col];
-            if(wall || submerged) ++covered;
-        }
-        auto channel=[&](int shift) {
-            return ((((water.ink>>shift)&255)*covered+((bg>>shift)&255)*(16-covered)+8)/16)<<shift;
-        };
-        pixels[row*24+col]=0xff000000|channel(16)|channel(8)|channel(0);
-    }
+        surface[col]=level-water.wave*std::sin((col-11.5f)*.36f);
+    auto icon=statusIcon(pixels,46,water.ink,[&](float x,float y) {
+        float dx=std::max(0.f,std::abs(x)-7), dy=std::max(0.f,y-15);
+        float r2=dx*dx+dy*dy;
+        bool wall=r2<=25 && r2>=3.2f*3.2f;
+        bool submerged=ml>0 && r2<=1.7f*1.7f && y>=surface[int(x+12)];
+        return wall || submerged;
+    });
     if(band==Band::Unknown) label(icon,"?",&lv_font_montserrat_14,water.ink,LV_ALIGN_CENTER);
 }
 

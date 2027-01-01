@@ -149,19 +149,26 @@ void swipe(int from,int to,int x=160) {
 
 unsigned rgb(int x,int y) { return pixels[y*W+x]&0xffffff; }
 
+bool scaleInk(unsigned color) {
+    int count=0;
+    for(int y=8;y<28;++y) for(int x=12;x<36;++x)
+        if(rgb(x,y)==color) ++count;
+    return count>70;
+}
+
 bool unknownTank() {
     // Grey sides, question mark inside, no water at the bottom.
-    if(rgb(205,14)!=0xa2b4b8 || rgb(228,14)!=0xa2b4b8 || rgb(212,21)!=0x101719) return false;
-    for(int y=12;y<21;++y) for(int x=213;x<=220;++x)
+    if(rgb(46,14)!=0xa2b4b8 || rgb(69,14)!=0xa2b4b8 || rgb(53,21)!=0x101719) return false;
+    for(int y=12;y<21;++y) for(int x=54;x<=61;++x)
         if(rgb(x,y)==0xa2b4b8) return true;
     return false;
 }
 
 int waterHeight(unsigned ink) {
-    if(rgb(205,14)!=ink || rgb(228,14)!=ink) return -1;
+    if(rgb(46,14)!=ink || rgb(69,14)!=ink) return -1;
     int rows=0;
-    for(int y=10;y<=22;++y) {
-        for(int x=210;x<=223;++x) if(rgb(x,y)==ink) {
+    for(int y=8;y<=24;++y) {
+        for(int x=51;x<=64;++x) if(rgb(x,y)==ink) {
             ++rows;
             break;
         }
@@ -182,7 +189,7 @@ bool tankStates(bool heating) {
         if(!unknownTank()) return false;
         // Leave visible gaps on both sides, even with 100% and "Heizt auf".
         for(int y=8;y<28;++y)
-            if(rgb(202,y)!=0x101719 || rgb(231,y)!=0x101719) return false;
+            if(rgb(43,y)!=0x101719 || rgb(72,y)!=0x101719) return false;
         if(battery==100) save("unknown");
         demo::tank(9);
         advance(120);
@@ -202,7 +209,7 @@ bool tankStates(bool heating) {
     }
     demo::tank(9,true);
     advance(120);
-    if(rgb(205,14)!=0x101719) return false;
+    if(rgb(46,14)!=0x101719) return false;
     demo::tank(9,false);
     advance(120);
     if(waterHeight(0xff6961)<1) return false;
@@ -230,10 +237,10 @@ int testDemo() {
     demo::scaleAvailable(false);
     advance(150);
     capture("fixture-sleep-no-scale.bmp");
-    if((pixels[18*W+16]&0xffffff)!=0xff4949) return 51;
+    if(!scaleInk(0xff4949)) return 51;
     advance(121000);
     if(ui::brightness()!=0) return 52;
-    swipe(4,180);
+    swipe(4,180,24);
     advance(260);
     if(ui::panelHeight()!=240 || decaid::read().state!="sleeping") return 53;
     tap(240,80);
@@ -248,7 +255,7 @@ int testDemo() {
     demo::scaleAvailable(true);
     advance(150);
     capture("fixture-sleep-scale.bmp");
-    if((pixels[18*W+16]&0xffffff)!=0x86e5b3) return 56;
+    if(!scaleInk(0xf6f3eb)) return 56;
     swipe(4,115);
     advance(260);
     if(ui::panelHeight()!=0 || ui::state()!=S::Sleep || decaid::read().state!="sleeping") return 57;
@@ -257,6 +264,20 @@ int testDemo() {
     if(!unknownTank() || !tankStates(true)) return 75;
     advance(3100);
     if(ui::state()!=S::Ready || !tankStates(false)) return 2;
+    // Scale and tank should align along both edges of the 20 px status icons.
+    for(int left:{12,46}) for(int y=8;y<28;++y) {
+        bool visible=false;
+        for(int x=left;x<left+24;++x) if(rgb(x,y)!=0x101719) visible=true;
+        if(!visible) return 76;
+    }
+    demo::pauseScale(true);
+    advance(120);
+    if(!scaleInk(0xffbb72)) return 77;
+    demo::scaleAvailable(false);
+    advance(120);
+    if(!scaleInk(0xff4949)) return 78;
+    demo::scaleAvailable(true);
+    advance(120);
     tap(319,239);
     if(ui::state()!=S::Sleep || !tankHidden()) return 19;
     tap(160,115);
@@ -292,7 +313,7 @@ int testDemo() {
     if(ui::panelHeight()!=80) return 22;
     advance(260);
     if(ui::panelHeight()!=0) return 23;
-    swipe(15,166,215);
+    swipe(15,166,58);
     demo::power(79);
     advance(70);
     if(ui::panelHeight()<=151 || ui::panelHeight()>=240) return 24;
@@ -444,7 +465,7 @@ int testDemo() {
     advance(22000);
     capture("fixture-quiet-scale.bmp");
     if(ui::state()!=S::AutoWeigh || decaid::read().dose!=16 ||
-       (pixels[18*W+16]&0xffffff)!=0xffbb72) return 65;
+       !scaleInk(0xffbb72)) return 65;
     demo::pauseScale(false);
     demo::press(demo::Center);
     for(int i=0;i<10;i++) advance(100);
