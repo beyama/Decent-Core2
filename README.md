@@ -64,6 +64,8 @@ In the water, rinse or steam view, any of these buttons starts the selected simu
 | `./dev replay-test FILE` | Inspect page transitions without a window. The counters `shots`, `finished` and `offline` count entries into those views. Compare them with what you observed. |
 | `./dev replay-test FILE 12500` | Inspect the graph 12.5 seconds after **recording start**. Copy `.pio/kitchen-mac/fixture-replay-12500.bmp` before rerunning at the same time. |
 
+The shot page opens during preparation. The timer and traces start on the first `preinfusion` or `pouring` frame and use machine timestamps when available. At `pouringDone` the graph freezes, but the weight readout continues to follow the scale until the machine returns to idle. The yellow trace shows grams. The time below the graph marks the right edge of the axis.
+
 A successful replay means the file could be played. A trace can still disappear without a page transition. Replay uses a virtual clock based on when the Mac received each event. A network interruption specific to the Core2 may be absent. Replay covers the Mac client and shared graph. It does not simulate touches, profile selection, shot log verification or device hardware.
 
 Recordings stay under `.pio/recordings/`. Each JSONL row contains elapsed `ms`, event `kind` and `data`. The recorder reads machine and scale snapshots, polls machine state and workflow via GET, and keeps selected measurements, available source timestamps, state, dose and target. It replaces the profile title with `Replay`. Keep real captures private. Use [synthetic examples](sim/replay_test.py) for permanent tests.

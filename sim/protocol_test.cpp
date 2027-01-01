@@ -117,7 +117,7 @@ int main(int argc,char** argv) {
             assert(!s.ids.empty() && s.ids.size()==doc.size() && doc[0]["profile"]["steps"].isNull());
             std::cout << s.ids.size() << " entries\n";
         } else if(path=="machine/state") {
-            machine(s,doc.as<Json>());
+            machine(s,doc.as<Json>(),0,0);
             assert(!s.state.empty() && std::isfinite(s.temperature));
         } else if(path=="workflow") {
             workflow(s,doc.as<Json>());
@@ -128,6 +128,35 @@ int main(int argc,char** argv) {
         }
         return 0;
     }
+    Snapshot timed;
+    JsonDocument frame;
+    frame["state"]["state"]="espresso";
+    frame["state"]["substate"]="preinfusion";
+    frame["timestamp"]="2026-01-01T01:02:03.456789";
+    machine(timed,frame.as<Json>(),100,0);
+    assert(timed.shot.started && timed.substate=="preinfusion");
+    assert(machineMillis("2026-01-01T01:02:03.456789")==3723456);
+    frame.remove("timestamp");
+    machine(timed,frame.as<Json>(),350,0);
+    assert(timed.shot.latest.elapsed==250);
+    timed.scaleSample(14);
+    frame["timestamp"]="2026-01-01T01:02:04.456789";
+    machine(timed,frame.as<Json>(),1200,2100);
+    assert(timed.shot.latest.elapsed==1000 && std::isnan(timed.shot.latest.values[2]));
+    frame["state"]["substate"]="pouringDone";
+    machine(timed,frame.as<Json>(),1500,0);
+    assert(timed.shot.ended && timed.shot.latest.elapsed==1000);
+    frame["state"]["state"]="idle";
+    machine(timed,frame.as<Json>(),1800,0);
+    frame["state"]["state"]="espresso";
+    frame["state"]["substate"]="pouring";
+    frame["timestamp"]="2026-01-01T23:59:59.800123";
+    machine(timed,frame.as<Json>(),2200,0);
+    frame["timestamp"]="2026-01-02T00:00:00.500789";
+    machine(timed,frame.as<Json>(),2250,0);
+    assert(!timed.shot.ended && timed.shot.latest.elapsed==700);
+    assert(machineMillis("2026-01-01T00:00:00.1Z")==100);
+    assert(machineMillis("2026-01-01T25:00:00")==-1);
     Snapshot scale;
     scale.scaleStatus(true);
     assert(scale.scaleConnected && !scale.scale && !scale.samples);

@@ -1,10 +1,28 @@
 #pragma once
 #include <string>
+#include <string_view>
+#include <cstdint>
 #include <vector>
 #include <cmath>
 #include <algorithm>
 
 namespace decaid {
+// Decaid sends ISO timestamps in the tablet's clock. Shots can cross midnight.
+inline int machineMillis(std::string_view stamp) {
+    if(stamp.size()<19 || stamp[10]!='T' || stamp[13]!=':' || stamp[16]!=':') return -1;
+    auto digit=[&](size_t i) { return stamp[i]>='0' && stamp[i]<='9'; };
+    for(int i:{11,12,14,15,17,18}) if(!digit(i)) return -1;
+    auto pair=[&](int i) { return 10*(stamp[i]-'0')+(stamp[i+1]-'0'); };
+    int h=pair(11), m=pair(14), s=pair(17);
+    if(h>23 || m>59 || s>59) return -1;
+    int ms=((h*60+m)*60+s)*1000;
+    if(stamp.size()>19 && stamp[19]=='.') {
+        int factor=100;
+        for(size_t i=20;i<stamp.size() && factor && digit(i);++i,factor/=10)
+            ms+=(stamp[i]-'0')*factor;
+    }
+    return ms;
+}
 enum class Action { Wake, Sleep, Tare, Apply, WaterTemp, WaterVolume, SteamFlow, SteamTime, RinseTime };
 constexpr unsigned machineTimeoutMs=5000;
 enum class TankBand { Unknown, Red, Yellow, Green };
@@ -33,6 +51,50 @@ struct Tank {
         band=tankBand(band,ml);
     }
 };
+struct ShotPoint {
+    uint32_t elapsed;
+    double values[4];
+};
+
+// Keep both boundaries even if several machine frames arrive between UI updates.
+struct Shot {
+    ShotPoint first{},latest{};
+    bool started=false,ended=false,inEspresso=false;
+    int startMs=-1;
+    uint32_t receivedAt=0;
+
+    void sample(std::string_view state,std::string_view substate,std::string_view stamp,
+                uint32_t now,ShotPoint point) {
+        if(state!="espresso") {
+            inEspresso=false;
+            return;
+        }
+        if(!inEspresso) {
+            *this={};
+            inEspresso=true;
+        }
+        if(substate=="pouringDone") ended=true;
+        if(ended || (substate!="preinfusion" && substate!="pouring")) return;
+        int ms=machineMillis(stamp);
+        if(!started) {
+            started=true;
+            startMs=ms;
+            receivedAt=now;
+            first=latest=point;
+            return;
+        }
+        uint32_t elapsed=now-receivedAt;
+        if(startMs>=0 && ms>=0) {
+            int delta=ms-startMs;
+            constexpr int day=86400000;
+            if(delta < -day/2) delta+=day;
+            if(delta<0 || delta>day/2) return;
+            elapsed=delta;
+        }
+        point.elapsed=elapsed;
+        if(elapsed>latest.elapsed) latest=point;
+    }
+};
 struct Snapshot {
     Tank tank;
     bool autoRefill=false;
@@ -43,6 +105,7 @@ struct Snapshot {
     int waterTemp=-1, waterVolume=-1, steamTime=-1, rinseTime=-1, steamFlow=-1; // flow in tenths of ml/s
     int wifi=-1, battery=-1;
     unsigned statePolls=0, stateFailures=0, machineAge=0;
+    Shot shot;
     unsigned frames = 0, samples = 0, scaleLosses = 0;
     // A connected scale may be silent. Only scale==true permits reading grams.
     bool scaleConnected=false;
@@ -50,6 +113,11 @@ struct Snapshot {
     bool simulated=false;
     bool hasRecipeWeights=false; // Explicit zeroes are valid in a workflow response.
     bool matched = false, scale = false, workflow = false, pending = false;
+    static constexpr unsigned scaleTimeoutMs=2000;
+    void machineSample(std::string_view stamp,uint32_t now,uint32_t weightAge) {
+        double weight=scale && weightAge<=scaleTimeoutMs ? grams : NAN;
+        shot.sample(state,substate,stamp,now,{0,{pressure,flow,weight,temperature}});
+    }
     void scaleStatus(bool connected) {
         if(!connected) {
             if(scaleConnected || scale) ++scaleLosses;
@@ -66,7 +134,7 @@ struct Snapshot {
     }
     void expireScale(unsigned age) {
         scaleAge=age;
-        if(age>2000) {
+        if(age>scaleTimeoutMs) {
             scale=false;
             grams=NAN;
         }

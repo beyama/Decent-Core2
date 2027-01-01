@@ -13,7 +13,7 @@ struct Patch {
 };
 std::deque<Patch> changes;
 double baseDose = 0, baseTarget = 0;
-uint32_t noticeAt, lastRead, shotStart, sampled;
+uint32_t noticeAt, lastRead;
 lv_obj_t *liveStatus, *liveMass;
 bool idleNow() { return device.state=="idle"; }
 bool preparing() { return idleNow() || device.state=="heating" || device.state=="preheating"; }
@@ -504,10 +504,23 @@ void liveWeigh() {
 }
 constexpr int points=301;
 constexpr unsigned colors[]={0x90e7a9,0x72bafe,0xf6d381,0xff9685};
-struct Frame { double values[4]; };
-Frame frames[points];
+double yieldGrams;
+decaid::ShotPoint frames[points];
 lv_obj_t *traces[4], *numbers[4], *timer, *axis, *auditLabel, *reasonLabel;
 lv_point_precise_t coordinates[4][points];
+
+void sampleShot() {
+    const auto& shot=device.shot;
+    if(!shot.started) return;
+    if(device.scale) yieldGrams=device.grams;
+    if(!used) frames[used++]=shot.first;
+    if(shot.latest.elapsed<=frames[used-1].elapsed) return;
+    if(used==points) {
+        std::move(frames+1,frames+points,frames);
+        --used;
+    }
+    frames[used++]=shot.latest;
+}
 
 void liveGraph() {
     auditLabel=label(screen,"Bezug",&lv_font_montserrat_16,mint,LV_ALIGN_TOP_LEFT,10,8);
@@ -529,7 +542,8 @@ void liveGraph() {
     else textAt("Druck   Fluss   Gewicht   Gruppe",10,207,muted,&lv_font_montserrat_14);
 }
 void plot() {
-    if (!used) return;
+    if(current==S::Shot)
+        lv_label_set_text(auditLabel,device.shot.ended ? "Nachlauf" : used ? "Bezug" : "Vorbereitung");
     if (current==S::Done) {
         lv_label_set_text(auditLabel,device.audit.empty()?"Bezug beendet":device.audit.c_str());
         lv_obj_set_style_text_color(auditLabel,lv_color_hex(device.matched ? mint : amber),0);
@@ -538,21 +552,25 @@ void plot() {
         lv_label_set_text(reasonLabel,reason);
     }
     char s[48];
-    snprintf(s,sizeof s,"%.1f s",(sampled-shotStart)/1000.);
+    double seconds=used ? frames[used-1].elapsed/1000. : 0.;
+    snprintf(s,sizeof s,"%.1f s",std::round(seconds*10)/10.);
     lv_label_set_text(timer,s);
-    int window=std::max(50,((used+48)/50)*50);
-    snprintf(s,sizeof s,"%d s",window/5);
-    lv_label_set_text(axis,s);
+    // Leave the same 7% margin at the right edge as Streamline.
+    double window=std::max(1.,seconds/0.93);
+    double pixelsPerMs=298./(window*1000.);
+    snprintf(s,sizeof s,"%.1f s",window);
+    lv_label_set_text(axis,used ? s : "");
     double top[]={12.,12.,std::max(40.,baseTarget*1.1),110.};
     for(int i=0;i<4;i++) {
-        double value=frames[used-1].values[i];
+        double value=used ? frames[used-1].values[i] : NAN;
+        if(i==2 && (device.shot.ended || current==S::Done)) value=yieldGrams;
         snprintf(s,sizeof s,"%.1f",value);
         lv_label_set_text(numbers[i],std::isfinite(value)?s:"--");
         int n=0;
         for(int j=0;j<used;j++) {
             double v=frames[j].values[i];
             if (!std::isfinite(v)) { n=0; continue; }
-            coordinates[i][n++]={j*298/window,92-int(90*std::clamp(v/top[i],0.,1.))};
+            coordinates[i][n++]={int(frames[j].elapsed*pixelsPerMs),92-int(90*std::clamp(v/top[i],0.,1.))};
         }
         if(n>=2) {
             lv_obj_remove_flag(traces[i],LV_OBJ_FLAG_HIDDEN);
@@ -600,14 +618,10 @@ void liveUpdate() {
         if(current!=S::Shot) {
             decaid::auditShot(true);
             used=0;
-            shotStart=lastRead;
+            yieldGrams=NAN;
             change(S::Shot);
         }
-        if(!used || lv_tick_elaps(sampled)>=200) {
-            sampled=lastRead;
-            if(used==points) { std::move(frames+1,frames+points,frames); --used; }
-            frames[used++]={{device.pressure,device.flow,device.scale?device.grams:NAN,device.temperature}};
-        }
+        sampleShot();
     } else if (device.state.empty()) {
         S next=initialWait() ? S::Checking : S::Offline;
         if (current!=next) change(next);
@@ -627,7 +641,11 @@ void liveUpdate() {
     } else if (current==S::Sleep || current==S::Checking || current==S::Offline) {
         notice.clear();
         change(S::Ready);
-    } else if(current==S::Shot) {decaid::auditShot(false);change(S::Done);}
+    } else if(current==S::Shot) {
+        sampleShot();
+        decaid::auditShot(false);
+        change(S::Done);
+    }
     if (!device.state.empty()) connectedOnce=true;
     if ((current==S::Ready || current==S::Profiles || current==S::Sleep || current==S::Offline) && changed) redraw=true;
     if ((old.scale!=device.scale || old.scaleConnected!=device.scaleConnected || old.wifi!=device.wifi || old.battery!=device.battery) && (current==S::Ready || current==S::AutoWeigh || current==S::Sleep)) redraw=true;

@@ -58,7 +58,7 @@ struct TankSubscription {
         if(active && source==generation) s.tank.sample(measure(frame["currentLevel"]));
     }
 };
-inline void machine(Snapshot& s,Json f) {
+inline void machine(Snapshot& s,Json f,uint32_t now,uint32_t weightAge) {
     auto state=f["state"];
     s.state=state["state"] | (state | "");
     s.substate=state["substate"] | (f["substate"] | "");
@@ -67,6 +67,7 @@ inline void machine(Snapshot& s,Json f) {
     s.temperature=measure(f["groupTemperature"]);
     s.steamTemperature=measure(f["steamTemperature"]);
     s.mixTarget=measure(f["targetMixTemperature"]);
+    s.machineSample(f["timestamp"] | "",now,weightAge);
 }
 inline void workflow(Snapshot& s,Json f) {
     s.hash=f["profileHash"] | "";

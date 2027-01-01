@@ -129,6 +129,10 @@ void machine(NSDictionary *frame, bool streamed = false) {
     data.steamTemperature=measure(frame[@"steamTemperature"]);
     data.mixTarget=measure(frame[@"targetMixTemperature"]);
     machineAt = nowAtInput();
+    using namespace std::chrono;
+    data.machineSample(string(frame[@"timestamp"]).UTF8String,
+                       duration_cast<milliseconds>(machineAt.time_since_epoch()).count(),
+                       duration_cast<milliseconds>(machineAt-scaleAt).count());
 }
 bool verifyPoll=false;
 void parseWorkflow(NSDictionary *frame,Snapshot& data) {

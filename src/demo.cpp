@@ -26,6 +26,7 @@ uint32_t since=0, tared=0, lastSample=0;
 bool pouringBeans=false;
 void state(const char *name) {
     model.state=name;
+    model.substate.clear();
     since=lv_tick_get();
     model.grams=0;
     pouringBeans=false;
@@ -113,6 +114,7 @@ Snapshot read() {
         }
     }
     if (model.state=="espresso") {
+        model.substate=t<4 ? "preinfusion" : "pouring";
         model.flow=t<4 ? 5. : 2.;
         model.pressure=std::clamp(std::min(t*1.7,10.-0.1*t),0.,9.);
         model.temperature=91.+0.5*std::sin(t);
@@ -128,6 +130,7 @@ Snapshot read() {
         model.steamTemperature=155.+2*std::sin(t);
         if(t>=model.steamTime) state("idle");
     }
+    model.machineSample("",lv_tick_elaps(since)/200*200,0);
     return model;
 }
 void auditShot(bool start) {

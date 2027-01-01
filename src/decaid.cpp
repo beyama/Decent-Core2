@@ -154,7 +154,7 @@ void event(void* arg,esp_event_base_t,int32_t type,void* raw) {
         if(doc["state"].isNull()) return;
         auto now=millis();
         tank.expireMachine(data,now-machineAt);
-        machine(data,doc.as<Json>());
+        machine(data,doc.as<Json>(),now,now-scaleAt);
         tank.machineState(data,data.state);
         streamAt=machineAt=now;
         data.error.clear();
@@ -471,7 +471,7 @@ void stateWorker(void*) {
         auto now=millis();
         tank.expireMachine(data,now-machineAt);
         if(code==200 && *name) {
-            machine(data,doc.as<Json>());
+            machine(data,doc.as<Json>(),now,now-scaleAt);
             if(data.state=="sleeping") tank.machineState(data,data.state);
             machineAt=now;
             data.error.clear();
