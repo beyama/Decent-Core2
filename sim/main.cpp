@@ -136,15 +136,90 @@ int testSetup() {
     tap(270,20);
     return last==A::Demo ? 0 : 5;
 }
-void swipe(int from,int to) {
+void swipe(int from,int to,int x=160) {
     advance(50);
-    pointer={160,from};
+    pointer={x,from};
     press(true);
     advance(50);
     pointer.y=to;
     press(true);
     advance(50);
     press(false);
+}
+
+unsigned rgb(int x,int y) { return pixels[y*W+x]&0xffffff; }
+
+bool unknownTank() {
+    // Grey sides, question mark inside, no water at the bottom.
+    if(rgb(205,14)!=0xa2b4b8 || rgb(228,14)!=0xa2b4b8 || rgb(212,21)!=0x101719) return false;
+    for(int y=12;y<21;++y) for(int x=213;x<=220;++x)
+        if(rgb(x,y)==0xa2b4b8) return true;
+    return false;
+}
+
+int waterHeight(unsigned ink) {
+    if(rgb(205,14)!=ink || rgb(228,14)!=ink) return -1;
+    int rows=0;
+    for(int y=10;y<=22;++y) {
+        for(int x=210;x<=223;++x) if(rgb(x,y)==ink) {
+            ++rows;
+            break;
+        }
+    }
+    return rows;
+}
+
+bool tankStates(bool heating) {
+    auto save=[&](const char *name) {
+        char file[64];
+        snprintf(file,sizeof file,"fixture-tank-%s-%s.bmp",heating?"heating":"idle",name);
+        capture(file);
+    };
+    for(int battery:{100,-1}) {
+        demo::power(battery);
+        demo::tank(-1);
+        advance(120);
+        if(!unknownTank()) return false;
+        // Leave visible gaps on both sides, even with 100% and "Heizt auf".
+        for(int y=8;y<28;++y)
+            if(rgb(202,y)!=0x101719 || rgb(231,y)!=0x101719) return false;
+        if(battery==100) save("unknown");
+        demo::tank(9);
+        advance(120);
+        if(battery==100) save("red");
+        int red=waterHeight(0xff6961);
+        demo::tank(12);
+        advance(120);
+        if(battery==100) save("yellow");
+        int yellow=waterHeight(0xffd660);
+        demo::tank(22);
+        advance(120);
+        int green=waterHeight(0x86e5b3);
+        demo::tank(67);
+        advance(120);
+        if(battery==100) save("full");
+        if(red<1 || yellow<red+2 || green<=yellow || waterHeight(0x86e5b3)<=green) return false;
+    }
+    demo::tank(9,true);
+    advance(120);
+    if(rgb(205,14)!=0x101719) return false;
+    demo::tank(9,false);
+    advance(120);
+    if(waterHeight(0xff6961)<1) return false;
+    demo::tank(10);
+    advance(120);
+    if(waterHeight(0xff6961)<1) return false;
+    // Two reports between UI frames can change the band at the same volume.
+    demo::tank(12);
+    demo::tank(10);
+    advance(120);
+    return waterHeight(0xffd660)>0;
+}
+
+bool tankHidden() {
+    lv_refr_now(nullptr);
+    return !unknownTank() && waterHeight(0xff6961)<0 && waterHeight(0x86e5b3)<0 &&
+           waterHeight(0xffd660)<0;
 }
 
 int testDemo() {
@@ -178,13 +253,15 @@ int testDemo() {
     advance(260);
     if(ui::panelHeight()!=0 || ui::state()!=S::Sleep || decaid::read().state!="sleeping") return 57;
     tap(160,115);
+    advance(150);
+    if(!unknownTank() || !tankStates(true)) return 75;
     advance(3100);
-    if(ui::state()!=S::Ready) return 2;
+    if(ui::state()!=S::Ready || !tankStates(false)) return 2;
     tap(319,239);
-    if(ui::state()!=S::Sleep) return 19;
+    if(ui::state()!=S::Sleep || !tankHidden()) return 19;
     tap(160,115);
     advance(3100);
-    if(ui::state()!=S::Ready) return 20;
+    if(ui::state()!=S::Ready || waterHeight(0xff6961)<1) return 20;
     if(decaid::read().dose!=16 || ui::target()!=320) return 70;
     tap(220,120);
     tap(132,144); // 1 : 2.5
@@ -215,7 +292,7 @@ int testDemo() {
     if(ui::panelHeight()!=80) return 22;
     advance(260);
     if(ui::panelHeight()!=0) return 23;
-    swipe(5,156);
+    swipe(15,166,215);
     demo::power(79);
     advance(70);
     if(ui::panelHeight()<=151 || ui::panelHeight()>=240) return 24;
@@ -327,12 +404,13 @@ int testDemo() {
     pointer={1,39};
     press(true);
     demo::power(74);
+    demo::tank(40);
     advance(125);
     press(false);
     advance(100);
-    if(ui::state()!=S::Profiles) return 14;
+    if(ui::state()!=S::Profiles || !tankHidden()) return 14;
     tap(0,0);
-    if(ui::state()!=S::Ready) return 15;
+    if(ui::state()!=S::Ready || waterHeight(0x86e5b3)<1) return 15;
     tap(319,90);
     if(ui::state()!=S::Target) return 16;
     tap(63,5);
@@ -340,7 +418,7 @@ int testDemo() {
     tap(60,120);
     if(ui::state()!=S::Ready) return 18;
     tap(60,120);
-    if(ui::state()!=S::AutoWeigh) return 3;
+    if(ui::state()!=S::AutoWeigh || !tankHidden()) return 3;
     for(int i=0;i<60;i++) advance(100);
     if(ui::state()!=S::Ready || decaid::read().dose!=16) return 4;
     // A user already on the scale can double-tap the reading.
@@ -350,7 +428,7 @@ int testDemo() {
     advance(120);
     capture("fixture-scale-demo.bmp");
     tap(160,115);
-    if(ui::state()!=S::Weigh || decaid::read().grams!=-40) return 33;
+    if(ui::state()!=S::Weigh || !tankHidden() || decaid::read().grams!=-40) return 33;
     tap(160,115);
     if(ui::state()!=S::AutoWeigh || decaid::read().grams!=0) return 34;
     // No new data for a while after tara, then a long pause while fetching beans.
@@ -419,7 +497,7 @@ int testDemo() {
     advance(200);
     demo::press(demo::Center);
     advance(200);
-    if(ui::state()!=S::Shot) return 8;
+    if(ui::state()!=S::Shot || !tankHidden()) return 8;
     advance(28000); // 4 s preinfusion plus 45 g at 2 g/s
     if(ui::state()!=S::Done) return 9;
     tap(160,205);

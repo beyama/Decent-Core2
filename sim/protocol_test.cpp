@@ -37,17 +37,15 @@ int main(int argc,char** argv) {
     tank.sample(10);
     assert(tank.ml==261 && tank.band==TankBand::Yellow);
     using Band=TankBand;
-    for(auto prior:{Band::Unknown,Band::Green,Band::Yellow,Band::Red}) {
-        for(int ml:{249,250,251,299,300,301,499,500,501,549,550,551}) {
-            Band expected;
-            if(ml<250) expected=Band::Red;
-            else if(ml<300 && prior==Band::Red) expected=Band::Red;
-            else if(ml<=500) expected=Band::Yellow;
-            else if(ml<=550 && (prior==Band::Red || prior==Band::Yellow)) expected=Band::Yellow;
-            else expected=Band::Green;
-            assert(tankBand(prior,ml)==expected);
-        }
-    }
+    constexpr Band R=Band::Red,Y=Band::Yellow,G=Band::Green;
+    constexpr int estimates[]={249,250,251, 299,300,301, 499,500,501, 549,550,551};
+    auto checkBands=[&](Band previous,const Band (&expected)[12]) {
+        for(int i=0;i<12;++i) assert(tankBand(previous,estimates[i])==expected[i]);
+    };
+    checkBands(Band::Unknown,{R,Y,Y, Y,Y,Y, Y,Y,G, G,G,G});
+    checkBands(G,            {R,Y,Y, Y,Y,Y, Y,Y,G, G,G,G});
+    checkBands(Y,            {R,Y,Y, Y,Y,Y, Y,Y,Y, Y,Y,G});
+    checkBands(R,            {R,R,R, R,Y,Y, Y,Y,Y, Y,Y,G});
     tank.sample(9);
     tank.sample(10);
     assert(tank.ml==261 && tank.band==Band::Red);
@@ -58,6 +56,65 @@ int main(int argc,char** argv) {
     tank={};
     tank.sample(10);
     assert(tank.band==Band::Yellow);
+    Snapshot supply;
+    TankSubscription subscription;
+    subscription.machineState(supply,"idle");
+    auto first=subscription.generation;
+    auto water=[&](unsigned generation,const char* json) {
+        JsonDocument frame;
+        assert(!deserializeJson(frame,json));
+        subscription.water(supply,generation,frame.as<Json>());
+    };
+    water(first,R"({"refillLevel":10})");
+    water(first,R"({"currentLevel":true})");
+    water(first,R"({"currentLevel":"10"})");
+    water(first,R"({"currentLevel":-1})");
+    assert(supply.tank.ml==-1);
+    water(first,R"({"currentLevel":9.49})");
+    assert(supply.tank.ml==233);
+    water(first,R"({"currentLevel":9.5})");
+    assert(supply.tank.ml==261 && supply.tank.band==Band::Red);
+    water(first,R"({"currentLevel":20})");
+    water(first,R"({"currentLevel":null})");
+    assert(supply.tank.ml==537 && supply.tank.band==Band::Yellow);
+    water(first,R"({"currentLevel":20})");
+    assert(supply.tank.ml==537 && supply.tank.band==Band::Yellow);
+    water(first,R"({"currentLevel":70})");
+    assert(supply.tank.ml==2058);
+    water(first,R"({"currentLevel":0})");
+    assert(supply.tank.ml==0);
+    subscription.machineState(supply,"espresso");
+    assert(supply.tank.ml==0);
+    subscription.machineState(supply,"sleeping");
+    water(first,R"({"currentLevel":20})");
+    assert(supply.tank.ml==-1 && supply.tank.band==Band::Unknown);
+    subscription.machineState(supply,"idle");
+    water(first,R"({"currentLevel":20})");
+    assert(supply.tank.ml==-1);
+    auto awake=subscription.generation;
+    water(awake,R"({"currentLevel":10})");
+    assert(supply.tank.band==Band::Yellow);
+    subscription.lost(supply,awake);
+    water(awake,R"({"currentLevel":20})");
+    assert(supply.tank.ml==-1);
+    water(subscription.generation,R"({"currentLevel":20})");
+    subscription.lost(supply,awake);
+    assert(supply.tank.band==Band::Green);
+    auto info=[&](const char* json) {
+        std::istringstream input(json);
+        auto frame=parse("machine/info",input);
+        return subscription.info(supply,subscription.session,frame.as<Json>());
+    };
+    assert(!info(R"({"refillKitSetting":true,"extra":{"refillKit":1}})"));
+    assert(!supply.autoRefill);
+    info(R"({"extra":{"refillKit":true}})");
+    assert(supply.autoRefill);
+    assert(info(R"({"extra":{"refillKit":false}})"));
+    assert(!supply.autoRefill);
+    info(R"({"extra":{"refillKit":true}})");
+    subscription.machineState(supply,"");
+    assert(!supply.autoRefill);
+    assert(supply.tank.ml==-1 && supply.tank.band==Band::Unknown);
     Snapshot scale;
     scale.scaleStatus(true);
     assert(scale.scaleConnected && !scale.scale && !scale.samples);

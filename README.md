@@ -88,6 +88,14 @@ Connect the Core2 with a data cable. Run `"$PIO" device list` if you set `PIO` a
 - `./dev status` checks the mode, serial response and touch support. USB can reset the board.
 - `./dev fast` optionally installs esptool in a local environment. After a full upload, subsequent flashes can transfer changed blocks. Use `./dev flash --full` after swapping boards on the same port.
 
+## Tank indicator
+
+During heating and idle, the overview shows estimated tank contents. The wave rises as the tank fills. Red means below 250 mL, yellow means 250–500 mL and green means above 500 mL. After a low reading the color stays red until 300 mL or yellow until the estimate exceeds 550 mL. Some water may be unavailable for brewing. The indicator never blocks a command or predicts whether a drink will finish.
+
+A grey **?** means the current connection has no valid reading yet. Sleep or loss of the machine or tank connection clears the estimate. The first valid report counts even if Decaid cached it. A silent sensor can leave an old reading visible indefinitely. The indicator disappears when Decaid confirms automatic refill.
+
+In the desktop and Core2 demos, tap **Aufwecken** to see the unknown state. Once idle, tap the power button and wake again. Each wake shows the next state in sequence, cycling through unknown, red, yellow and green.
+
 ## Connect to Decaid
 
 **Live controls send commands immediately.** Wake, sleep, tare, profile, dose, yield, water, steam and rinse settings go to Decaid. Start and stop espresso, hot water, steam and rinsing at the machine. Use a trusted network. Decaid uses local HTTP and WebSocket connections.

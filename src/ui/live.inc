@@ -300,8 +300,46 @@ int used=0;
 #ifdef CORE2_UI
 #include "controls.inc"
 #endif
+void tankIndicator() {
+    using Band=decaid::TankBand;
+    auto band=device.tank.band;
+    int ml=device.tank.ml;
+    unsigned ink=band==Band::Unknown ? muted : band==Band::Red ? 0xff6961 :
+                 band==Band::Yellow ? 0xffd660 : mint;
+    // Reserve distinct low fill heights even when the bands overlap on refill.
+    float fill=band==Band::Red ? 1.f+ml/200.f :
+               band==Band::Yellow ? 4.5f+(ml-250)/200.f : 7.f+(ml-500)/310.f;
+    static uint32_t pixels[24*20];
+    auto icon=lv_canvas_create(screen);
+    lv_canvas_set_buffer(icon,pixels,24,20,LV_COLOR_FORMAT_XRGB8888);
+    lv_obj_set_pos(icon,205,8);
+    lv_obj_remove_flag(icon,LV_OBJ_FLAG_CLICKABLE);
+    // Supersample the open rim and rounded base at native size.
+    float surface[24];
+    for(int col=0;col<24;++col)
+        surface[col]=14.5f-fill-(band==Band::Red ? .85f : 1.55f)*std::sin((col-11.5f)*.36f);
+    for(int row=0;row<20;++row) for(int col=0;col<24;++col) {
+        int covered=0;
+        for(int i=0;i<16;++i) {
+            float x=col+(i%4+.5f)/4-12, y=row+(i/4+.5f)/4;
+            if(y<2) continue;
+            float dx=std::max(0.f,std::abs(x)-7), dy=std::max(0.f,y-13);
+            float r2=dx*dx+dy*dy;
+            bool wall=r2<=25 && r2>=3.2f*3.2f;
+            bool water=ml>0 && r2<=1.7f*1.7f && y>=surface[col];
+            if(wall || water) ++covered;
+        }
+        auto channel=[&](int shift) {
+            return ((((ink>>shift)&255)*covered+((bg>>shift)&255)*(16-covered)+8)/16)<<shift;
+        };
+        pixels[row*24+col]=0xff000000|channel(16)|channel(8)|channel(0);
+    }
+    if(band==Band::Unknown) label(icon,"?",&lv_font_montserrat_14,ink,LV_ALIGN_CENTER);
+}
+
 void liveOverview() {
     statusBar();
+    if(preparing() && !device.autoRefill) tankIndicator();
     const char *status=idleNow() ? "Idle" :
         preparing() ? "Heizt auf" : device.state.c_str();
     label(screen,status,&lv_font_montserrat_16,idleNow()?mint:amber,LV_ALIGN_TOP_RIGHT,-14,10);
@@ -562,6 +600,10 @@ void liveUpdate() {
     if (!device.state.empty()) connectedOnce=true;
     if ((current==S::Ready || current==S::Profiles || current==S::Sleep || current==S::Offline) && changed) redraw=true;
     if ((old.scale!=device.scale || old.scaleConnected!=device.scaleConnected || old.wifi!=device.wifi || old.battery!=device.battery) && (current==S::Ready || current==S::AutoWeigh || current==S::Sleep)) redraw=true;
+    if(current==S::Ready && preparing()) {
+        bool levelChanged=old.tank.ml!=device.tank.ml || old.tank.band!=device.tank.band;
+        if(old.autoRefill!=device.autoRefill || (!device.autoRefill && levelChanged)) redraw=true;
+    }
     static S drawn=S::Checking;
     static bool deferred=false;
     if(deferred) {redraw=true; deferred=false;}

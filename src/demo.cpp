@@ -33,6 +33,11 @@ void state(const char *name) {
 }
 
 #ifdef CORE2_DEMO
+void demo::tank(int mm,bool automatic) {
+    model.autoRefill=automatic;
+    if(mm<0) model.tank={};
+    else model.tank.sample(mm);
+}
 void demo::scaleAvailable(bool available) {model.scaleConnected=model.scale=available;}
 void demo::pauseScale(bool paused) {
     pouringBeans=false;
@@ -67,7 +72,16 @@ namespace decaid {
 void send(Action a,int index,int dose,int target,int setting) {
     model.result="Gesendet";
     switch (a) {
-        case Action::Wake: state("heating"); break;
+        case Action::Wake: {
+            // Cycle through all four states on both the desktop and Core2.
+            static unsigned next=0;
+            constexpr int levels[]={-1,9,12,40};
+            model.tank={};
+            model.tank.sample(levels[next]);
+            next=(next+1)%4;
+            state("heating");
+            break;
+        }
         case Action::Sleep: state("sleeping"); break;
         case Action::Tare:
             model.grams=0; tared=lv_tick_get(); pouringBeans=true;
