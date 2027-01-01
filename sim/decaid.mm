@@ -47,6 +47,66 @@ id parse(NSData *bytes) {
 }
 double measure(id v) { return [v isKindOfClass:NSNumber.class] ? [v doubleValue] : NAN; }
 #include "session.inc"
+void later(int seconds, dispatch_block_t callback) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),worker,callback);
+}
+unsigned machineSession=0;
+bool boolean(id value) {
+    return value && CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID();
+}
+void machineInfo(unsigned generation) {
+    NSString *url=[NSString stringWithFormat:@"http://%@/api/v1/machine/info",authority];
+    [[session dataTaskWithURL:[NSURL URLWithString:url] completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){
+        id kit=object(object(parse(bytes))[@"extra"])[@"refillKit"];
+        std::lock_guard lock(guard);
+        if(generation!=machineSession) return;
+        if(!error && [(NSHTTPURLResponse*)response statusCode]==200 && boolean(kit)) {
+            data.autoRefill=[kit boolValue];
+        } else {
+            later(3,^{
+                std::lock_guard retry(guard);
+                if(generation==machineSession) machineInfo(generation);
+            });
+        }
+    }] resume];
+}
+NSURLSessionWebSocketTask *waterSocket;
+void startWater();
+void receiveWater(NSURLSessionWebSocketTask *socket) {
+    [socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *msg,NSError *error){
+        if(error || !msg) {
+            std::lock_guard lock(guard);
+            if(socket!=waterSocket) return;
+            data.tank={};
+            [socket cancel];
+            later(3,^{
+                std::lock_guard retry(guard);
+                if(socket==waterSocket) startWater();
+            });
+            return;
+        }
+        NSData *bytes = msg.type == NSURLSessionWebSocketMessageTypeString ?
+            [msg.string dataUsingEncoding:NSUTF8StringEncoding] : msg.data;
+        id level=object(parse(bytes))[@"currentLevel"];
+        std::lock_guard lock(guard);
+        if(socket!=waterSocket) return;
+        if(!boolean(level)) data.tank.sample(measure(level));
+        receiveWater(socket);
+    }];
+}
+void startWater() {
+    NSString *url=[NSString stringWithFormat:@"ws://%@/ws/v1/machine/waterLevels",authority];
+    waterSocket=[session webSocketTaskWithURL:[NSURL URLWithString:url]];
+    [waterSocket resume];
+    receiveWater(waterSocket);
+}
+void stopWater() {
+    [waterSocket cancel];
+    waterSocket=nil;
+    ++machineSession;
+    data.autoRefill=false;
+    data.tank={};
+}
 void machine(NSDictionary *frame, bool streamed = false) {
     NSDictionary *state = object(frame[@"state"]);
     NSString *name = string(state[@"state"] ?: frame[@"state"]);
@@ -54,6 +114,11 @@ void machine(NSDictionary *frame, bool streamed = false) {
     if (streamed) {streamAt = nowAtInput(); ++data.frames;}
     if (!streamed && nowAtInput()-streamAt < std::chrono::seconds(2)) return;
     data.state = name.UTF8String;
+    if(waterSocket && (data.state=="sleeping" || nowAtInput()-machineAt>std::chrono::seconds(5))) stopWater();
+    if(streamed && !recording && !replaying && data.state!="sleeping" && !waterSocket) {
+        startWater();
+        machineInfo(machineSession);
+    }
     data.substate = string(state[@"substate"] ?: frame[@"substate"]).UTF8String;
     data.pressure = measure(frame[@"pressure"]);
     data.flow = measure(frame[@"flow"]);
@@ -88,9 +153,6 @@ void parseWorkflow(NSDictionary *frame,Snapshot& data) {
 void workflow(NSDictionary *frame) {
     parseWorkflow(frame,data);
     workflowAt = nowAtInput();
-}
-void later(int seconds, dispatch_block_t callback) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),worker,callback);
 }
 std::string shotHash;
 double shotDose, shotTarget;
@@ -248,6 +310,9 @@ void receive(NSURLSessionWebSocketTask *socket, bool scale) {
                 std::lock_guard lock(guard);
                 captureEvent(@"scale",@{@"status":@"disconnected"});
                 data.scaleStatus(false);
+            } else {
+                std::lock_guard lock(guard);
+                stopWater();
             }
             [socket cancel];
             later(3,^{stream(scale);});

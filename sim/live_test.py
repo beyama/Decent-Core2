@@ -3,6 +3,9 @@ from base64 import b64encode
 from hashlib import sha1
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import socket
+import select
+from queue import Queue
 import subprocess
 import sys
 import threading
@@ -54,6 +57,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if testing_tank and (self.command != "GET" or self.path == "/api/v1/machine/waterLevels"):
+            events.append((self.command,self.path))
+        return True
+
     def do_GET(self):
         if self.path.startswith("/ws/"):
             return self.stream()
@@ -69,6 +79,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"0":"turbo","1":"stock","2":"sweet","3":"adaptive","4":None})
         if self.path.endswith("/profiles"):
             return self.respond(profiles)
+        if self.path == "/api/v1/machine/info":
+            return self.respond({"extra":{"refillKit":refill_kit}})
         if self.path.endswith("/machine/state"):
             return self.respond({"state":{"state":"idle" if started and time.monotonic()-started>=6 else state,"substate":"idle"}})
         self.send_error(404)
@@ -115,6 +127,8 @@ class Handler(BaseHTTPRequestHandler):
         self.respond({})
 
     def stream(self):
+        if self.path == "/ws/v1/machine/waterLevels" and not testing_tank:
+            return self.send_error(503)
         self.protocol_version = "HTTP/1.1"
         key = self.headers["Sec-WebSocket-Key"]+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         self.send_response(101)
@@ -123,6 +137,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept",b64encode(sha1(key.encode()).digest()).decode())
         self.end_headers()
         try:
+            if self.path == "/ws/v1/machine/waterLevels":
+                reports = Queue()
+                subscriptions.put((reports,self.connection))
+                while (report := reports.get()) is not None:
+                    self.send_frame(report)
+                return
+            if testing_tank and self.path == "/ws/v1/machine/snapshot":
+                machines.put(self.connection)
             while True:
                 t = time.monotonic()-started if started else -1
                 shot = 0 <= t < 6
@@ -144,16 +166,92 @@ class Handler(BaseHTTPRequestHandler):
                     obj = {"state":{"state":mode},"steamTemperature":156,
                            "pressure":round(min(9,t*8),1),"flow":round(max(2,7-t),1),
                            "groupTemperature":93}
-                frame = json.dumps(obj,separators=(',',':')).encode()
-                size=len(frame)
-                header=bytes([129,size]) if size<126 else bytes([129,126])+size.to_bytes(2,"big")
-                self.wfile.write(header+frame)
+                self.send_frame(obj)
                 time.sleep(.05)
         except OSError:
             pass
 
+    def send_frame(self, obj):
+        frame = json.dumps(obj,separators=(',',':')).encode()
+        size=len(frame)
+        header=bytes([129,size]) if size<126 else bytes([129,126])+size.to_bytes(2,"big")
+        self.wfile.write(header+frame)
+
+
+refill_kit = 1  # A number is not a confirmed boolean.
+machines = Queue()
+subscriptions = Queue()
+testing_tank = False
+
+def test_tank(client):
+    global state, refill_kit
+    def expect(state, ml, auto=False):
+        deadline = time.monotonic() + 5
+        while True:
+            client.stdin.write("\n")
+            client.stdin.flush()
+            mode, level, refill, frames, samples = client.stdout.readline().split()
+            if (mode,int(level),bool(int(refill))) == (state,ml,auto):
+                return int(frames),int(samples)
+            assert time.monotonic() < deadline, (mode,level,refill)
+            time.sleep(.05)
+
+    reports, water = subscriptions.get(timeout=5)
+    reports.put({"currentLevel":10})
+    expect("idle",261)
+    invalid = [{}, {"currentLevel":None}, {"currentLevel":"20"}, {"currentLevel":True}]
+    for report in invalid:
+        reports.put(report)
+    time.sleep(.25)
+    expect("idle",261)
+    reports.put(None)
+    expect("idle",-1)
+    reports, water = subscriptions.get(timeout=5)
+    for report in invalid:
+        reports.put(report)
+    time.sleep(.25)
+    expect("idle",-1)
+    reports.put({"currentLevel":20})
+    expect("idle",537)
+    for loss in ("sleep","disconnect"):
+        if loss == "sleep":
+            state = "sleeping"
+            expect("sleeping",-1)
+            state = "idle"
+        else:
+            machines.get(timeout=5).shutdown(socket.SHUT_RDWR)
+            expect("idle",-1)
+        fresh, water = subscriptions.get(timeout=5)
+        reports.put({"currentLevel":0})  # Late frame from the old subscription
+        reports.put(None)
+        time.sleep(.25)
+        expect("idle",-1)
+        reports = fresh
+        reports.put({"currentLevel":10})
+        expect("idle",261)
+    reports.put({"currentLevel":10})
+    frames, samples = expect("idle",261)
+    time.sleep(16)  # No water changes while machine and scale keep streaming.
+    after_frames, after_samples = expect("idle",261)
+    assert after_frames > frames and after_samples > samples
+    assert not select.select([water], [], [], 0)[0], "Unexpected client data on water socket"
+    refill_kit = True
+    expect("idle",261,True)
+    reports.put(None)
+    assert not events
+
 with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
     threading.Thread(target=server.serve_forever,daemon=True).start()
+    state = "idle"
+    testing_tank = True
+    with subprocess.Popen([sys.argv[1],"--test-tank",str(server.server_port)],
+                          stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as client:
+        try:
+            test_tank(client)
+        finally:
+            client.terminate()
+    refill_kit = False
+    testing_tank = False
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "session.jsonl"
         state = "idle"
